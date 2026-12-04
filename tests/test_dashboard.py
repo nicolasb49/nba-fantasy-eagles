@@ -1,0 +1,62 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import pandas as pd
+
+from dashboard import combine_forecasts, player_history, position_labels
+from foundation import store
+
+
+class DashboardDataTests(unittest.TestCase):
+    def test_combine_forecasts_keeps_roster_and_two_horizons(self):
+        players = pd.DataFrame([{
+            "player_id": 7, "player": "Fixture", "status": "ROSTER",
+            "positions_json": "[0, 5]", "injury_status": "ACTIVE",
+        }])
+        forecasts = pd.DataFrame([
+            {"player_id": 7, "horizon": 7, "forecast": 21, "lower80": 4,
+             "upper80": 38, "games": 2, "trend": "supported rise",
+             "emerging_candidate": True, "injury_review": False},
+            {"player_id": 7, "horizon": 14, "forecast": 45, "lower80": 10,
+             "upper80": 80, "games": 4, "trend": "supported rise",
+             "emerging_candidate": True, "injury_review": False},
+        ])
+        result = combine_forecasts(players, forecasts).iloc[0]
+        self.assertEqual(result["positions"], "PG, G")
+        self.assertEqual(result["points_7d"], 21)
+        self.assertEqual(result["points_14d"], 45)
+        self.assertTrue(result["emerging_candidate"])
+
+    def test_position_labels_handles_bad_json_and_unknown_slots(self):
+        self.assertEqual(position_labels("[4, 99]"), "C")
+        self.assertEqual(position_labels("not json"), "-")
+
+    def test_history_uses_league_scoring_and_keeps_dnp_as_zero(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp, "fixture.sqlite")
+            db = store.connect(path)
+            with db:
+                for game_id, date, is_dnp in (
+                    (1, "2026-11-01T00:00:00+00:00", False),
+                    (2, "2026-11-02T00:00:00+00:00", True),
+                ):
+                    db.execute("""
+                        INSERT INTO games VALUES (?, 2027, ?, 1, 'H', 2, 'A',
+                                                  'STATUS_FINAL', 1, 1, ?, ?)
+                        """, (game_id, date, date, date))
+                    stats = ([None] * 17 if is_dnp else [
+                        20, 10, 2, 1, 0, 0, 1, 4, 8, 1, 4, 1, 2, 0, 2, 2, 0
+                    ])
+                    db.execute("INSERT INTO player_games VALUES (" + ",".join(["?"] * 23) + ")",
+                               (game_id, 9, "Fixture", 1, 0, int(is_dnp), *stats))
+            db.close()
+            rows = player_history(path, 9, {"scoringType": "H2H_POINTS", "scoringItems": [
+                {"statId": 0, "points": 1}, {"statId": 6, "points": 2}]})
+        self.assertEqual(list(rows["fantasy_points"]), [14, 0])
+        self.assertEqual(list(rows["rolling5"]), [14, 7])
+
+
+if __name__ == "__main__":
+    unittest.main()

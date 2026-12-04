@@ -128,7 +128,7 @@ def _make_pair(candidate, dropped):
 
 
 def build_recommendations(roster, available, settings, backtest, snapshot, as_of):
-    """Rank one feasible replacement and return supporting hold/watchlist decisions."""
+    """Rank feasible replacement pairs and return supporting hold/watchlist decisions."""
     forecast_roster = [p for p in roster if p["forecasts"].get(14)]
     weaknesses = []
     for player in sorted(forecast_roster, key=lambda p: _number(p["forecasts"][14], "forecast"))[:5]:
@@ -149,22 +149,30 @@ def build_recommendations(roster, available, settings, backtest, snapshot, as_of
 
     safe_roster = [p for p in roster if not _is_injured(p)
                    and all(p["forecasts"].get(h) for h in HORIZONS)]
-    pairs = []
+    pairs_by_candidate = {}
     for candidate in available:
         if _is_injured(candidate) or not all(candidate["forecasts"].get(h) for h in HORIZONS):
             continue
         for dropped in safe_roster:
             pair = _make_pair(candidate, dropped)
-            if pair:
-                pairs.append(pair)
-    pairs.sort(key=lambda p: (p["_priority"], p["expected_gain_14d"]), reverse=True)
-    add = pairs[0] if pairs else None
-    if add:
-        add = {key: value for key, value in add.items() if not key.startswith("_")}
+            current = pairs_by_candidate.get(candidate["player_id"])
+            if pair and (current is None or pair["_priority"] > current["_priority"]):
+                pairs_by_candidate[candidate["player_id"]] = pair
+    pairs = sorted(pairs_by_candidate.values(),
+                   key=lambda p: (p["_priority"], p["expected_gain_14d"]), reverse=True)[:5]
+    ranked_adds = []
+    for rank, pair in enumerate(pairs, start=1):
+        ranked_adds.append({
+            **{key: value for key, value in pair.items() if not key.startswith("_")},
+            "rank": rank,
+        })
+    add = ranked_adds[0] if ranked_adds else None
+    ranked_candidate_ids = {pair["player_id"] for pair in ranked_adds}
+    ranked_drop_ids = {pair["drop_player_id"] for pair in ranked_adds}
 
     watchlist = []
     for candidate in available:
-        if add and candidate["player_id"] == add["player_id"]:
+        if candidate["player_id"] in ranked_candidate_ids:
             continue
         row = candidate["forecasts"].get(14)
         if not row:
@@ -208,6 +216,8 @@ def build_recommendations(roster, available, settings, backtest, snapshot, as_of
         row = player["forecasts"].get(14)
         if _is_injured(player):
             reason = "Hold: injury status can suppress the near-term projection; reassess when clarified."
+        elif player["player_id"] in ranked_drop_ids:
+            reason = "Hold by default; only consider this player as a drop in a lower-ranked alternative."
         elif not row:
             reason = "Hold: no current projection is available; do not drop on missing data alone."
         else:
@@ -269,6 +279,7 @@ def build_recommendations(roster, available, settings, backtest, snapshot, as_of
         "summary": {
             "weaknesses": weaknesses,
             "recommendations": [add] if add else [],
+            "ranked_adds": ranked_adds,
             "drops": ([{"action": "DROP", "player": add["replaces"],
                         "player_id": add["drop_player_id"],
                         "reason": f"Pair with the recommended add; projected net gain is "

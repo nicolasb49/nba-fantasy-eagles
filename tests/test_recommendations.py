@@ -43,7 +43,10 @@ class RecommendationTests(unittest.TestCase):
             player(1, "Low scorer", "ROSTER", [0, 11], 10, 20),
             player(2, "Injured star", "ROSTER", [0, 11], 12, 24, injury="OUT", report="Out"),
         ]
-        available = [player(3, "Better guard", "FREEAGENT", [0, 11], 30, 80)]
+        available = [
+            player(3, "Better guard", "FREEAGENT", [0, 11], 30, 80),
+            player(4, "Other guard", "WAIVERS", [0, 11], 20, 60),
+        ]
         available[0]["forecasts"][14]["trend"] = "unconfirmed rise"
         result = build_recommendations(roster, available, self.settings, self.backtest,
                                        self.snapshot, "2026-12-04")
@@ -52,6 +55,9 @@ class RecommendationTests(unittest.TestCase):
                          ("Better guard", "Low scorer", "long_term"))
         self.assertEqual(add["expected_gain_14d"], 60)
         self.assertTrue(any("unconfirmed rise" in risk for risk in add["risks"]))
+        ranked = result["summary"]["ranked_adds"]
+        self.assertEqual([(item["rank"], item["player"]) for item in ranked],
+                         [(1, "Better guard"), (2, "Other guard")])
         self.assertIn("Injured star", [item["player"] for item in result["summary"]["holds"]])
         self.assertFalse(result["transactions_executed"])
 

@@ -1,0 +1,81 @@
+"""Data helpers shared by the local Streamlit dashboard."""
+import json
+import sqlite3
+from pathlib import Path
+
+import pandas as pd
+
+from forecast.__main__ import score
+
+POSITIONS = {0: "PG", 1: "SG", 2: "SF", 3: "PF", 4: "C", 5: "G", 6: "F"}
+
+
+def position_labels(value):
+    try:
+        slots = json.loads(value or "[]") if isinstance(value, str) else value or []
+    except (TypeError, json.JSONDecodeError):
+        return "-"
+    return ", ".join(POSITIONS[slot] for slot in slots if slot in POSITIONS) or "-"
+
+
+def combine_forecasts(players, forecasts):
+    """Join the latest league snapshot to the model's separate horizon rows."""
+    result = players.copy()
+    result["positions"] = result["positions_json"].map(position_labels)
+    if "player_id" not in forecasts or forecasts.empty:
+        return result
+    horizons = {
+        7: ("7d", ("forecast", "lower80", "upper80", "games")),
+        14: ("14d", ("forecast", "lower80", "upper80", "games", "trend",
+                     "emerging_candidate", "injury_review", "if_next_game_missed")),
+    }
+    for number, (horizon, fields) in horizons.items():
+        selected = forecasts.loc[forecasts["horizon"] == number].copy()
+        if selected.empty:
+            continue
+        rename = {
+            "forecast": f"points_{horizon}",
+            "lower80": f"low_{horizon}",
+            "upper80": f"high_{horizon}",
+            "games": f"games_{horizon}",
+            "trend": f"trend_{horizon}",
+            "emerging_candidate": "emerging_candidate",
+            "injury_review": "injury_review",
+            "if_next_game_missed": "if_next_game_missed_14d",
+        }
+        source_columns = ["player_id"] + [field for field in fields if field in selected]
+        result = result.merge(
+            selected[source_columns].rename(columns=rename),
+            on="player_id", how="left", validate="one_to_one")
+    for column in ("points_7d", "low_7d", "high_7d", "games_7d",
+                   "points_14d", "low_14d", "high_14d", "games_14d",
+                   "if_next_game_missed_14d"):
+        if column in result:
+            result[column] = pd.to_numeric(result[column], errors="coerce")
+    if "emerging_candidate" in result:
+        result["emerging_candidate"] = (
+            result["emerging_candidate"].astype(str).str.lower().isin(("true", "1", "yes")))
+    return result
+
+
+def player_history(db_path, player_id, scoring_rules):
+    """Return observed game-by-game points using the current league scoring rules."""
+    path = Path(db_path).resolve()
+    with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as db:
+        history = pd.read_sql_query("""
+            SELECT g.season, g.tipoff, g.game_id, p.player_id, p.player, p.dnp,
+                   p.minutes, p.pts, p.reb, p.ast, p.stl, p.blk, p.turnovers,
+                   p.fga, p.ftm, p.fta, p.three_pm
+            FROM player_games p JOIN games g USING (game_id)
+            WHERE p.player_id=? AND g.listed=1 AND g.final=1 AND g.box_fetched_at IS NOT NULL
+            ORDER BY g.tipoff, g.game_id
+            """, db, params=(int(player_id),))
+    if history.empty:
+        return history
+    history["fantasy_points"] = score(history, scoring_rules)
+    history["game_date"] = (
+        pd.to_datetime(history["tipoff"], utc=True)
+        .dt.tz_convert("America/New_York").dt.date)
+    history["rolling5"] = history.groupby("season")["fantasy_points"].transform(
+        lambda values: values.rolling(5, min_periods=1).mean())
+    return history
