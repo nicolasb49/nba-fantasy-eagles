@@ -29,6 +29,7 @@ Open the local URL printed by Streamlit (normally `http://127.0.0.1:8501`). The 
 
 - **Sync data + update everything** collects ESPN/NBA data, trains the forecasts, and regenerates advice.
 - **Update forecasts only** uses the already-collected local database.
+- **Refresh league rosters** in the **League teams** tab updates the ESPN team directory, rosters and free-agent/waiver pool without retraining forecasts.
 
 Each step runs sequentially. A failure is shown in the app and stops later steps. Existing output files are retained; the dashboard warns when recommendations do not match today's date or latest roster snapshot. The app does not refresh on page load and does not submit ESPN transactions. SQLite, forecast files, recommendation reports, and cookies remain local and are ignored by Git.
 
@@ -37,6 +38,7 @@ For a non-default data directory, set `FANTASY_DATA_DIR=/absolute/path` before s
 ## Dashboard sections
 
 - **Roster overview:** current roster, 7-/14-day projected points and game counts, uncertainty bounds, injury designations, and lower-projection roster slots.
+- **League teams** shows the last sync time, all fantasy teams and roster counts. Choose a team or view all player assignments, lineup slots, position eligibility and ESPN injury designations.
 - **Add / Drop:** ranked alternatives, paired drop, positional fit, schedule-aware expected gain, forecast risks, league acquisition and lock settings, Holds, and Watchlist.
 - **Emerging players** ranks available players by forecast horizon and opportunity type. The injury watch shows source reports, observed absences and returns.
 - **Player analysis** shows estimated availability and minutes, teammate drivers, projection intervals, recent role changes and the league-scored game log.

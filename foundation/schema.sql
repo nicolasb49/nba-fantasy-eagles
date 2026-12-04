@@ -44,6 +44,18 @@ CREATE TABLE IF NOT EXISTS fantasy_players (
     player TEXT NOT NULL, status TEXT NOT NULL, slot INTEGER, positions_json TEXT,
     injury_status TEXT, PRIMARY KEY (snapshot_id, player_id)
 );
+CREATE TABLE IF NOT EXISTS fantasy_teams (
+    snapshot_id INTEGER NOT NULL REFERENCES league_snapshots, team_id INTEGER NOT NULL,
+    team_name TEXT NOT NULL, abbreviation TEXT, PRIMARY KEY (snapshot_id, team_id)
+);
+CREATE TABLE IF NOT EXISTS fantasy_roster_entries (
+    snapshot_id INTEGER NOT NULL, team_id INTEGER NOT NULL, player_id INTEGER NOT NULL,
+    player TEXT NOT NULL, slot INTEGER NOT NULL, positions_json TEXT, injury_status TEXT,
+    PRIMARY KEY (snapshot_id, player_id),
+    FOREIGN KEY (snapshot_id, team_id) REFERENCES fantasy_teams(snapshot_id, team_id)
+);
+CREATE INDEX IF NOT EXISTS fantasy_rosters_by_team
+    ON fantasy_roster_entries(snapshot_id, team_id);
 CREATE VIEW IF NOT EXISTS player_trends AS
 SELECT p.*, g.season, g.tipoff, p.team_id = g.home_id AS at_home,
        CASE WHEN p.team_id = g.home_id THEN g.away_id ELSE g.home_id END AS opponent_id,

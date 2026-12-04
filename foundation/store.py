@@ -89,12 +89,19 @@ def sync_injuries(db, season):
 
 
 def sync_league(db, season, league_id, team_id):
-    period, settings, scoring, players = league.league_snapshot(season, league_id, team_id)
+    snapshot = league.league_snapshot(season, league_id, team_id)
     with db:
         sid = db.execute("""
             INSERT INTO league_snapshots(observed_at, league_id, season, team_id, period,
                 settings_json, scoring_json) VALUES (?,?,?,?,?,?,?)
-            """, (public.now(), league_id, season, team_id, period,
-                  json.dumps(settings), json.dumps(scoring))).lastrowid
-        db.executemany("INSERT INTO fantasy_players VALUES (?,?,?,?,?,?,?)", ((sid, *p) for p in players))
-    return f"{season}: saved {len(players)} fantasy players and league settings"
+            """, (public.now(), league_id, season, team_id, snapshot.period,
+                  json.dumps(snapshot.settings), json.dumps(snapshot.scoring))).lastrowid
+        db.executemany("INSERT INTO fantasy_players VALUES (?,?,?,?,?,?,?)",
+                       ((sid, *row) for row in snapshot.players))
+        db.executemany("INSERT INTO fantasy_teams VALUES (?,?,?,?)",
+                       ((sid, *row) for row in snapshot.teams))
+        db.executemany("INSERT INTO fantasy_roster_entries VALUES (?,?,?,?,?,?,?)",
+                       ((sid, *row) for row in snapshot.roster_entries))
+    return (f"{season}: saved {len(snapshot.teams)} teams, "
+            f"{len(snapshot.roster_entries)} roster assignments, "
+            f"and {len(snapshot.players)} players in the roster and free-agent/waiver view")

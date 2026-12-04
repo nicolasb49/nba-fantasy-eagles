@@ -1,4 +1,5 @@
 """Data helpers shared by the local Streamlit dashboard."""
+from contextlib import closing
 import json
 import sqlite3
 from pathlib import Path
@@ -8,6 +9,8 @@ import pandas as pd
 from forecast.__main__ import score
 
 POSITIONS = {0: "PG", 1: "SG", 2: "SF", 3: "PF", 4: "C", 5: "G", 6: "F"}
+LINEUP_SLOTS = {**POSITIONS, 7: "SG/SF", 8: "G/F", 9: "PF/C", 10: "F/C",
+                11: "Utility", 12: "Bench", 13: "IR", 15: "Rookie"}
 
 
 def position_labels(value):
@@ -16,6 +19,29 @@ def position_labels(value):
     except (TypeError, json.JSONDecodeError):
         return "-"
     return ", ".join(POSITIONS[slot] for slot in slots if slot in POSITIONS) or "-"
+
+
+def league_rosters(db, snapshot_id):
+    """Read the fantasy team directory and player assignments for one league snapshot."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='fantasy_teams' AND type='table'").fetchone():
+        return pd.DataFrame(), pd.DataFrame()
+    teams = pd.read_sql_query("""
+        SELECT t.team_id, t.team_name, t.abbreviation, COUNT(r.player_id) AS roster_size
+        FROM fantasy_teams t
+        LEFT JOIN fantasy_roster_entries r ON r.snapshot_id=t.snapshot_id AND r.team_id=t.team_id
+        WHERE t.snapshot_id=?
+        GROUP BY t.team_id, t.team_name, t.abbreviation
+        ORDER BY t.team_name COLLATE NOCASE, t.team_id
+    """, db, params=(snapshot_id,))
+    rosters = pd.read_sql_query("""
+        SELECT r.team_id, t.team_name, r.player, r.slot, r.positions_json, r.injury_status
+        FROM fantasy_roster_entries r JOIN fantasy_teams t USING (snapshot_id, team_id)
+        WHERE r.snapshot_id=?
+        ORDER BY t.team_name COLLATE NOCASE, r.team_id, r.slot, r.player COLLATE NOCASE
+    """, db, params=(snapshot_id,))
+    rosters["lineup_slot"] = rosters.slot.map(lambda slot: LINEUP_SLOTS.get(slot, f"Slot {slot}"))
+    rosters["positions"] = rosters.positions_json.map(position_labels)
+    return teams, rosters
 
 
 def combine_forecasts(players, forecasts):
@@ -82,7 +108,7 @@ def combine_forecasts(players, forecasts):
 def player_history(db_path, player_id, scoring_rules):
     """Return observed game-by-game points using the current league scoring rules."""
     path = Path(db_path).resolve()
-    with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as db:
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
         history = pd.read_sql_query("""
             SELECT g.season, g.tipoff, g.game_id, p.player_id, p.player, p.dnp,
                    p.minutes, p.pts, p.reb, p.ast, p.stl, p.blk, p.turnovers,

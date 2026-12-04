@@ -1,6 +1,17 @@
+from dataclasses import dataclass
 import json
 
 from .http import FANTASY, SourceError, fantasy_cookie, fetch
+
+
+@dataclass
+class LeagueSnapshot:
+    period: int
+    settings: dict
+    scoring: dict
+    players: list[tuple]
+    teams: list[tuple]
+    roster_entries: list[tuple]
 
 
 def league_snapshot(season, league_id, team_id, get=fetch, headers=None, page_size=100):
@@ -9,25 +20,37 @@ def league_snapshot(season, league_id, team_id, get=fetch, headers=None, page_si
     league = get(url + "?view=mSettings&view=mRoster&view=mTeam", headers)
     if league["id"] != league_id or league["seasonId"] != season:
         raise SourceError("Fantasy response does not match the requested league and season")
-    team = next((t for t in league["teams"] if t["id"] == team_id), None)
-    if team is None:
-        raise SourceError(f"Team {team_id} is missing from this league")
     settings = league["settings"]
     scoring = settings["scoringSettings"]
     if not scoring["scoringItems"]:
         raise SourceError("League has no scoring rules in the response")
-    players = {}
+    team_ids = {team["id"] for team in league["teams"]}
+    expected_size = settings.get("size")
+    if (len(team_ids) != len(league["teams"])
+            or expected_size is not None and len(team_ids) != expected_size):
+        raise SourceError("League response has missing or repeated teams")
+    if team_id not in team_ids:
+        raise SourceError(f"Team {team_id} is missing from this league")
 
-    def add(entry, status, slot=None):
-        p = entry["player"]
-        pid = int(p["id"])
-        if pid in players:
+    teams, roster_entries, players = [], [], []
+    seen = set()
+
+    def read_player(entry):
+        pid = int(entry["id"])
+        if pid in seen:
             raise SourceError("Overlapping fantasy roster or pool pages; retry sync")
-        players[pid] = (pid, p["fullName"], status, slot, json.dumps(p["eligibleSlots"]),
-                        p.get("injuryStatus"))
+        seen.add(pid)
+        return pid, entry["fullName"], json.dumps(entry["eligibleSlots"]), entry.get("injuryStatus")
 
-    for entry in team["roster"]["entries"]:
-        add(entry["playerPoolEntry"], "ROSTER", entry["lineupSlotId"])
+    for team in league["teams"]:
+        tid = team["id"]
+        teams.append((tid, team.get("name") or f"Team {tid}", team.get("abbrev")))
+        for entry in team["roster"]["entries"]:
+            slot = entry["lineupSlotId"]
+            pid, name, positions, injury = read_player(entry["playerPoolEntry"]["player"])
+            roster_entries.append((tid, pid, name, slot, positions, injury))
+            if tid == team_id:
+                players.append((pid, name, "ROSTER", slot, positions, injury))
     period = league["scoringPeriodId"]
     offset = 0
     while True:
@@ -40,8 +63,9 @@ def league_snapshot(season, league_id, team_id, get=fetch, headers=None, page_si
         for entry in batch:
             if entry["status"] not in ("FREEAGENT", "WAIVERS"):
                 raise SourceError("Unexpected availability status in fantasy pool")
-            add(entry, entry["status"])
+            pid, name, positions, injury = read_player(entry["player"])
+            players.append((pid, name, entry["status"], None, positions, injury))
         if len(batch) < page_size:
             break
         offset += len(batch)
-    return period, settings, scoring, list(players.values())
+    return LeagueSnapshot(period, settings, scoring, players, teams, roster_entries)

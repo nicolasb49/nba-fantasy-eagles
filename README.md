@@ -24,7 +24,7 @@ Each source can run independently. A failed source produces a nonzero exit code,
 ```sh
 python3 -m foundation games                         # Previous and current seasons
 python3 -m foundation injuries                      # Current reported injuries
-python3 -m foundation league                        # Authenticated team and player pool
+python3 -m foundation league                        # All fantasy rosters and the available player pool
 python3 -m foundation games --start-season 2025     # Add 2024/25 to the backfill
 python3 -m foundation games --refresh-history       # Reconcile older corrections
 python3 -m foundation --help
@@ -40,7 +40,7 @@ Season arguments use the ending year. For example, `--season 2027` requests 2026
 | `player_games` | One identified ESPN athlete per final game, with shooting makes/attempts, rebounds, assists, steals, blocks, turnovers, fouls, minutes and participation | Commit each validated box atomically with its checkpoint. Retry missing boxes and refresh the last three days for corrections once per UTC day. |
 | `unresolved_box_entries` | Source player entry and column labels when ESPN omits the athlete ID | Preserve the entry alongside its game for later reconciliation. |
 | `injury_snapshots`, `injuries` | One ESPN injury-feed edition and its reports, including status, narrative, report time and stable player ID when available | Retain successive editions with their local observation time. Players can disappear from a subsequent edition. |
-| `league_snapshots`, `fantasy_players` | Full league settings, scoring configuration, period, team roster, lineup slots, eligible slots, and the paginated FREEAGENT/WAIVERS pool | Commit one complete observation after all pages succeed. Repeated IDs, a missing team, or failed authentication leave earlier observations available. |
+| `league_snapshots`, `fantasy_teams`, `fantasy_roster_entries`, `fantasy_players` | League settings, scoring period, every fantasy team and its roster, plus the paginated FREEAGENT/WAIVERS pool | Commit one complete observation after all pages succeed. Repeated IDs, a missing team, or failed authentication leave earlier observations available. Older snapshots can lack the full league directory. |
 | `player_trends` | One identified appearance with game context, observed box-score outcomes, and previous-five-appearance averages | Window calculations partition by player and season and end one appearance before the row being predicted. |
 
 The fantasy adapter follows the basketball league views and player-pool filters used by the ESPN API project. Public NBA data comes from ESPN's team schedules, game summaries and injury feed, so the join key across feeds is the ESPN athlete ID. NBA Stats' bulk endpoint timed out during implementation. Using a single ID namespace avoids name-based crosswalks. [ESPN fantasy client](https://github.com/cwendt94/espn-api) · [NBA Stats client](https://github.com/swar/nba_api) · [ESPN schedule feed](https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/1/schedule?season=2027&seasontype=2) · [ESPN injury feed](https://site.api.espn.com/apis/site/v2/sports/basketball/nba/injuries?limit=100)
@@ -75,6 +75,8 @@ FROM league_snapshots
 WHERE season = 2027 AND league_id = 1099215579 AND team_id = 5
 ORDER BY observed_at DESC LIMIT 1;
 ```
+
+In the dashboard, open **League teams** to see every ESPN fantasy team and its current lineup slots, including the bench and IR. **Refresh league rosters** updates the league snapshot and player pool using the same authenticated sync as `python3 -m foundation league`.
 
 For training, select pregame features explicitly and split chronologically. Same-game box-score columns are outcomes. The first appearance has zero prior games and null rolling averages. For example, this query pairs previous-game features with a points target and the latest reported injury known before tipoff.
 

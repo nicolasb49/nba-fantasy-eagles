@@ -1,4 +1,5 @@
 """Local NBA Fantasy Eagles decision dashboard. Run with streamlit run app.py."""
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -13,7 +14,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from dashboard import combine_forecasts, player_history
+from dashboard import combine_forecasts, league_rosters, player_history
 
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = Path(os.environ.get("FANTASY_DATA_DIR", ROOT / "data")).expanduser()
@@ -31,8 +32,15 @@ st.set_page_config(page_title="NBA Fantasy Eagles", layout="wide")
 
 
 def _signature():
-    paths = (DB_PATH, FORECAST_PATH, EVALUATION_PATH, INJURY_WATCH_PATH, RECOMMENDATION_PATH)
-    return (str(DATA_DIR), *(path.stat().st_mtime_ns if path.is_file() else 0 for path in paths))
+    paths = (DB_PATH, DB_PATH.with_name(DB_PATH.name + "-wal"), FORECAST_PATH,
+             EVALUATION_PATH, INJURY_WATCH_PATH, RECOMMENDATION_PATH)
+    mtimes = []
+    for path in paths:
+        try:
+            mtimes.append(path.stat().st_mtime_ns)
+        except FileNotFoundError:
+            mtimes.append(0)
+    return (str(DATA_DIR), *mtimes)
 
 
 @st.cache_data(ttl=60, show_spinner=False)
@@ -40,7 +48,7 @@ def _load_data(signature):
     del signature
     if not DB_PATH.is_file():
         return None
-    with sqlite3.connect(DB_PATH.resolve().as_uri() + "?mode=ro", uri=True) as db:
+    with closing(sqlite3.connect(DB_PATH.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         db.row_factory = sqlite3.Row
         snapshot = db.execute("""
             SELECT id, observed_at, league_id, season, team_id, period,
@@ -55,6 +63,7 @@ def _load_data(signature):
             SELECT player_id, player, status, slot, positions_json, injury_status
             FROM fantasy_players WHERE snapshot_id=? ORDER BY status, player
             """, db, params=(snapshot["id"],))
+        fantasy_teams, fantasy_rosters = league_rosters(db, snapshot["id"])
         latest_injury = db.execute("""
             SELECT observed_at FROM injury_snapshots
             WHERE season=? ORDER BY observed_at DESC, id DESC LIMIT 1
@@ -66,6 +75,8 @@ def _load_data(signature):
     return {
         "snapshot": dict(snapshot),
         "players": combine_forecasts(players, forecasts),
+        "fantasy_teams": fantasy_teams,
+        "fantasy_rosters": fantasy_rosters,
         "forecasts": forecasts,
         "injury_watch": pd.read_csv(INJURY_WATCH_PATH) if INJURY_WATCH_PATH.is_file() else pd.DataFrame(),
         "evaluation": evaluation,
@@ -133,6 +144,58 @@ def _refresh_predictions():
         st.rerun()
 
 
+def _refresh_league_rosters():
+    command = [sys.executable, "-m", "foundation", "league", "--db", str(DB_PATH),
+               "--season", str(SEASON), "--league-id", str(LEAGUE_ID), "--team-id", str(TEAM_ID)]
+    if _run_commands([("Sync ESPN fantasy league", command)], "Refreshing league rosters"):
+        st.cache_data.clear()
+        st.session_state["league_refresh_success"] = True
+        st.rerun()
+
+
+def _league_teams(data):
+    if st.session_state.pop("league_refresh_success", False):
+        st.success("League rosters refreshed from ESPN.")
+    if st.button("Refresh league rosters", key="refresh_league_tab"):
+        _refresh_league_rosters()
+
+    teams, rosters = data["fantasy_teams"], data["fantasy_rosters"]
+    if teams.empty:
+        st.info("Refresh league rosters to load every fantasy team and its players.")
+        return
+
+    observed = pd.Timestamp(data["snapshot"]["observed_at"]).tz_convert(ZoneInfo("Europe/Berlin"))
+    st.caption(f"Last synced {observed:%d %b %Y, %H:%M %Z} · ESPN scoring period {data['snapshot']['period']}")
+    directory, detail = st.columns([1, 2])
+    with directory:
+        st.subheader(f"{len(teams)} fantasy teams")
+        overview = teams.assign(is_mine=teams.team_id.eq(TEAM_ID))
+        st.dataframe(
+            overview[["team_name", "abbreviation", "roster_size", "is_mine"]].rename(columns={
+                "team_name": "Team", "abbreviation": "Abbr.",
+                "roster_size": "Players", "is_mine": "Your team",
+            }), hide_index=True, width="stretch")
+    with detail:
+        st.subheader("Rosters")
+        labels = teams.team_name.str.strip().copy()
+        has_abbrev = teams.abbreviation.fillna("").ne("")
+        labels.loc[has_abbrev] += " (" + teams.loc[has_abbrev, "abbreviation"] + ")"
+        duplicates = labels.duplicated(keep=False) | labels.eq("All teams")
+        labels.loc[duplicates] += " #" + teams.loc[duplicates, "team_id"].astype(str)
+        choices = dict(zip(labels, teams.team_id))
+        selected = st.selectbox("Fantasy team", ["All teams", *choices])
+        if selected in choices:
+            rosters = rosters.loc[rosters.team_id.eq(choices[selected])]
+        if rosters.empty:
+            st.caption("No rostered players in this view.")
+        else:
+            st.dataframe(
+                rosters[["team_name", "player", "lineup_slot", "positions", "injury_status"]]
+                .rename(columns={"team_name": "Team", "player": "Player", "lineup_slot": "Lineup slot",
+                                 "positions": "Eligible positions", "injury_status": "ESPN injury status"}),
+                hide_index=True, width="stretch")
+
+
 def _number(value, digits=1):
     return "-" if pd.isna(value) else f"{value:,.{digits}f}"
 
@@ -176,6 +239,8 @@ with st.sidebar:
 
 if not DB_PATH.is_file():
     st.info("No local database yet. Configure `.env` with your ESPN cookies, then sync data.")
+    if st.button("Refresh league rosters", key="refresh_league_setup"):
+        _refresh_league_rosters()
     st.code("python3 -m foundation all\nstreamlit run app.py --server.address 127.0.0.1")
     st.stop()
 
@@ -187,6 +252,8 @@ except (OSError, sqlite3.Error, ValueError, KeyError) as exc:
 
 if not data or data.get("snapshot") is None:
     st.warning("No matching league snapshot. Use the sidebar to sync the configured league.")
+    if st.button("Refresh league rosters", key="refresh_league_setup"):
+        _refresh_league_rosters()
     st.stop()
 
 snapshot = data["snapshot"]
@@ -213,10 +280,11 @@ with st.sidebar:
     if recommendation_stale:
         st.warning("Recommendations do not match today's date or latest roster snapshot.")
 
-tabs = st.tabs(["Roster overview", "Add / Drop", "Emerging players",
-                "Player analysis", "Backtest & trends"])
+roster_tab, league_tab, moves_tab, emerging_tab, player_tab, backtest_tab = st.tabs([
+    "Roster overview", "League teams", "Add / Drop", "Emerging players",
+    "Player analysis", "Backtest & trends"])
 
-with tabs[0]:
+with roster_tab:
     st.subheader("Current roster")
     roster_7 = (pd.to_numeric(roster["points_7d"], errors="coerce").sum()
                 if "points_7d" in roster else 0)
@@ -247,7 +315,10 @@ with tabs[0]:
     else:
         st.info("No current recommendation report. Update forecasts to generate one.")
 
-with tabs[1]:
+with league_tab:
+    _league_teams(data)
+
+with moves_tab:
     st.subheader("Ranked replacement options")
     report = data["recommendations"]
     if recommendation_stale:
@@ -311,7 +382,7 @@ with tabs[1]:
     if backtest_limit:
         st.caption(backtest_limit)
 
-with tabs[2]:
+with emerging_tab:
     st.subheader("Emerging available players")
     st.caption("Watch for temporary vacancies and players keeping a larger role with teammates available.")
     horizon = st.radio("Rank within forecast horizon", (7, 14), horizontal=True, index=1)
@@ -368,7 +439,7 @@ with tabs[2]:
             st.dataframe(visible, hide_index=True, width="stretch",
                          column_config={"Next-game play estimate": st.column_config.NumberColumn(format="percent")})
 
-with tabs[3]:
+with player_tab:
     st.subheader("Individual player analysis")
     if players.empty:
         st.info("No players in the current league snapshot.")
@@ -459,7 +530,7 @@ with tabs[3]:
             st.caption(f"14-day scenario if the next scheduled game is missed: "
                        f"{_number(selected['if_next_game_missed_14d'])} points.")
 
-with tabs[4]:
+with backtest_tab:
     st.subheader("Held-out model evaluation")
     evaluation = data["evaluation"]
     if not evaluation:

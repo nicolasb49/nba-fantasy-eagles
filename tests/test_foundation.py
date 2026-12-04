@@ -15,9 +15,15 @@ def player(pid, status="FREEAGENT"):
 
 def league_page():
     return {"id": 7, "seasonId": 2027, "scoringPeriodId": 9,
-            "settings": {"scoringSettings": {"scoringItems": [{"statId": 0, "points": 1.5}]}},
-            "teams": [{"id": 5, "roster": {"entries": [
-                {"lineupSlotId": 0, "playerPoolEntry": player(10, "ONTEAM")} ]}}]}
+            "settings": {"size": 3, "scoringSettings": {
+                "scoringItems": [{"statId": 0, "points": 1.5}]}},
+            "teams": [
+                {"id": 5, "name": "Eagles", "abbrev": "EGL", "roster": {"entries": [
+                    {"lineupSlotId": 0, "playerPoolEntry": player(10, "ONTEAM")}]}},
+                {"id": 8, "name": "Rivals", "abbrev": "RIV", "roster": {"entries": [
+                    {"lineupSlotId": 13, "playerPoolEntry": player(20, "ONTEAM")}]}},
+                {"id": 9, "name": "Empty Team", "roster": {"entries": []}},
+            ]}
 
 
 def game(gid):
@@ -37,11 +43,27 @@ class LeagueTests(unittest.TestCase):
             f = json.loads(headers["x-fantasy-filter"])["players"]
             self.assertEqual(f["filterStatus"]["value"], ["FREEAGENT", "WAIVERS"])
             return {"players": [player(11), player(12, "WAIVERS")][f["offset"]:f["offset"] + f["limit"]]}
-        period, settings, scoring, players = league.league_snapshot(2027, 7, 5, get, {}, 1)
-        self.assertEqual(period, 9)
-        self.assertEqual(scoring["scoringItems"][0]["points"], 1.5)
-        self.assertEqual(settings["scoringSettings"], scoring)
-        self.assertEqual([p[2] for p in players], ["ROSTER", "FREEAGENT", "WAIVERS"])
+        snapshot = league.league_snapshot(2027, 7, 5, get, {}, 1)
+        self.assertEqual(snapshot.period, 9)
+        self.assertEqual(snapshot.scoring["scoringItems"][0]["points"], 1.5)
+        self.assertEqual(snapshot.settings["scoringSettings"], snapshot.scoring)
+        self.assertEqual([(p[0], p[2]) for p in snapshot.players],
+                         [(10, "ROSTER"), (11, "FREEAGENT"), (12, "WAIVERS")])
+        self.assertEqual(snapshot.teams, [(5, "Eagles", "EGL"), (8, "Rivals", "RIV"),
+                                          (9, "Empty Team", None)])
+        self.assertEqual([(r[0], r[1], r[3]) for r in snapshot.roster_entries],
+                         [(5, 10, 0), (8, 20, 13)])
+
+    def test_partial_league_and_opponent_listed_in_player_pool_are_rejected(self):
+        incomplete = league_page()
+        incomplete["teams"].pop()
+        with self.assertRaisesRegex(http.SourceError, "missing or repeated teams"):
+            league.league_snapshot(2027, 7, 5, lambda *args: incomplete, {})
+
+        def get(url, headers):
+            return league_page() if "mRoster" in url else {"players": [player(20)]}
+        with self.assertRaisesRegex(http.SourceError, "Overlapping"):
+            league.league_snapshot(2027, 7, 5, get, {})
 
     def test_repeated_page_rejected(self):
         def get(url, headers):
@@ -108,12 +130,18 @@ class StorageTests(unittest.TestCase):
 
     def test_league_snapshot_rollback(self):
         rows = [(10, "Fixture", "ROSTER", 0, "[0]", None)]
-        with patch.object(league, "league_snapshot", return_value=(9, {}, {}, rows)):
+        teams = [(5, "Eagles", "EGL")]
+        roster = [(5, 10, "Fixture", 0, "[0]", None)]
+        valid = league.LeagueSnapshot(9, {}, {}, rows, teams, roster)
+        with patch.object(league, "league_snapshot", return_value=valid):
             store.sync_league(self.db, 2027, 7, 5)
-        with patch.object(league, "league_snapshot", return_value=(10, {}, {}, rows * 2)):
+        invalid = league.LeagueSnapshot(10, {}, {}, rows, teams, roster * 2)
+        with patch.object(league, "league_snapshot", return_value=invalid):
             with self.assertRaises(sqlite3.IntegrityError):
                 store.sync_league(self.db, 2027, 7, 5)
         self.assertEqual(self.db.execute("SELECT period FROM league_snapshots").fetchall(), [(9,)])
+        self.assertEqual(self.db.execute("SELECT team_name FROM fantasy_teams").fetchall(), [("Eagles",)])
+        self.assertEqual(self.db.execute("SELECT player_id FROM fantasy_roster_entries").fetchall(), [(10,)])
 
     def test_snapshot_history_and_missing_injury_id(self):
         page = {"season": {"year": 2027}, "timestamp": "2026-11-12T10:00Z",

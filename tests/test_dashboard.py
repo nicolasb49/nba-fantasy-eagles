@@ -1,15 +1,42 @@
 import json
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 
 import pandas as pd
 
-from dashboard import combine_forecasts, player_history, position_labels
+from dashboard import combine_forecasts, league_rosters, player_history, position_labels
 from foundation import store
 
 
 class DashboardDataTests(unittest.TestCase):
+    def test_league_rosters_handle_legacy_data_and_scope_entries_to_snapshot(self):
+        legacy = sqlite3.connect(":memory:")
+        self.addCleanup(legacy.close)
+        self.assertTrue(all(frame.empty for frame in league_rosters(legacy, 1)))
+
+        db = store.connect(":memory:")
+        self.addCleanup(db.close)
+        with db:
+            db.executemany("""
+                INSERT INTO league_snapshots VALUES (?, '2026-12-04T10:00:00+00:00', 7, 2027, 5, 9, '{}', '{}')
+            """, [(1,), (2,)])
+            db.executemany("INSERT INTO fantasy_teams VALUES (?, ?, ?, ?)", [
+                (1, 5, "Eagles", "EGL"), (2, 5, "Eagles", "EGL"), (2, 8, "Rivals", "RIV"),
+                (2, 9, "Empty Team", None),
+            ])
+            db.executemany("INSERT INTO fantasy_roster_entries VALUES (?, ?, ?, ?, ?, ?, ?)", [
+                (1, 5, 7, "Traded player", 6, "[2, 3]", "ACTIVE"),
+                (2, 8, 7, "Traded player", 13, "[2, 3]", "OUT"),
+            ])
+        teams, rosters = league_rosters(db, 2)
+        self.assertEqual(dict(zip(teams.team_name, teams.roster_size)),
+                         {"Eagles": 0, "Empty Team": 0, "Rivals": 1})
+        self.assertEqual(rosters[["team_name", "lineup_slot", "positions", "injury_status"]]
+                         .iloc[0].tolist(), ["Rivals", "IR", "SF, PF", "OUT"])
+        self.assertEqual(league_rosters(db, 1)[1].iloc[0].team_name, "Eagles")
+
     def test_combine_forecasts_keeps_roster_and_two_horizons(self):
         players = pd.DataFrame([{
             "player_id": 7, "player": "Fixture", "status": "ROSTER",
