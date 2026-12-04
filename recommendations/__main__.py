@@ -23,6 +23,9 @@ def _flag(row, key):
 
 
 def _is_injured(player):
+    row = player["forecasts"].get(14, {})
+    if "injury_review" in row:
+        return _flag(row, "injury_review")
     status = str(player.get("injury_status") or "").upper()
     report = str(player.get("report") or "").strip()
     return bool(report) or status not in ("", "ACTIVE", "HEALTHY", "NORMAL")
@@ -41,11 +44,31 @@ def _rate(player, horizon):
     return _number(row, "forecast") / games if games else 0.0
 
 
+def _opportunity_note(row):
+    label = row.get("opportunity")
+    if label == "temporary vacancy":
+        drivers = row.get("opportunity_drivers")
+        context = f" tied to {drivers}" if drivers else ""
+        return f"Temporary rotation opportunity{context}."
+    if label == "sustainable breakout candidate":
+        return "Minutes and offensive involvement increased even with the core rotation available."
+    if label == "rotation watch":
+        return "Recent minutes and involvement increased. Persistence still needs evidence."
+    if label == "return pressure":
+        return f"Projected role declines as {row.get('opportunity_drivers') or 'teammates'} return."
+    return ""
+
+
 def _risk(candidate, dropped, gain_7, gain_14):
     risks = []
-    trend = candidate["forecasts"].get(14, {}).get("trend")
-    if trend and trend != "supported rise":
+    row = candidate["forecasts"].get(14, {})
+    trend = row.get("trend")
+    if trend and trend != "supported rise" and not _flag(row, "emerging_candidate"):
         risks.append(f"candidate trend is {trend}; no supported emerging-role signal")
+    for player in (candidate, dropped):
+        context = player["forecasts"].get(14, {})
+        if context.get("opportunity") in ("temporary vacancy", "return pressure"):
+            risks.append(f"{player['player']}: {_opportunity_note(context)}")
     for player in (candidate, dropped):
         row = player["forecasts"].get(14)
         if row and _number(row, "sample") < 10:
@@ -87,7 +110,10 @@ def _make_pair(candidate, dropped):
     if _is_injured(candidate) or _is_injured(dropped):
         return None
     rate_gain = (_rate(candidate, 14) or 0) - (_rate(dropped, 14) or 0)
-    is_long_term = (gain_14 > 0 and rate_gain >= 2
+    temporary = candidate_14.get("opportunity") == "temporary vacancy"
+    if temporary and gain_7 < 8:
+        return None
+    is_long_term = (not temporary and gain_14 > 0 and rate_gain >= 2
                     and _number(candidate_14, "sample") >= 10)
     is_stream = not is_long_term and gain_7 >= 8
     if not is_long_term and not is_stream and gain_14 < 10:
@@ -113,6 +139,8 @@ def _make_pair(candidate, dropped):
         "candidate_14d_points_per_game": round(_rate(candidate, 14) or 0, 1),
         "drop_14d_points_per_game": round(_rate(dropped, 14) or 0, 1),
         "forecast_trend": candidate_14.get("trend"),
+        "opportunity": candidate_14.get("opportunity"),
+        "opportunity_drivers": candidate_14.get("opportunity_drivers"),
         "emerging_candidate": _flag(candidate_14, "emerging_candidate"),
         "sample_games": int(_number(candidate_14, "sample")),
         "reason": (
@@ -192,6 +220,9 @@ def build_recommendations(roster, available, settings, backtest, snapshot, as_of
             note = "Wait for the injury designation/report to clear before considering an add."
         else:
             note = "No clean same-position replacement with a positive projected gain yet."
+        context = _opportunity_note(row)
+        if context:
+            note = f"{context} {note}"
         watchlist.append({
             "action": "WATCHLIST",
             "player": candidate["player"],
@@ -201,11 +232,17 @@ def build_recommendations(roster, available, settings, backtest, snapshot, as_of
             "projected_points_14d": round(_number(row, "forecast"), 1),
             "injury_status": candidate.get("injury_status"),
             "trend": row.get("trend"),
+            "opportunity": row.get("opportunity"),
+            "opportunity_drivers": row.get("opportunity_drivers"),
+            "next_game_play_probability": (
+                _number(row, "next_game_play_probability")
+                if row.get("next_game_play_probability") not in (None, "") else None),
             "emerging_candidate": _flag(row, "emerging_candidate"),
             "reason": note,
         })
     watchlist.sort(key=lambda item: (
         item["emerging_candidate"],
+        item["opportunity"] == "sustainable breakout candidate",
         item["projected_points_14d"]), reverse=True)
     watchlist = watchlist[:5]
 
@@ -216,6 +253,8 @@ def build_recommendations(roster, available, settings, backtest, snapshot, as_of
         row = player["forecasts"].get(14)
         if _is_injured(player):
             reason = "Hold: injury status can suppress the near-term projection; reassess when clarified."
+            if row and row.get("next_game_play_probability") not in (None, ""):
+                reason += f" Estimated next-game play probability: {_number(row, 'next_game_play_probability'):.0%}."
         elif player["player_id"] in ranked_drop_ids:
             reason = "Hold by default; only consider this player as a drop in a lower-ranked alternative."
         elif not row:
@@ -229,6 +268,7 @@ def build_recommendations(roster, available, settings, backtest, snapshot, as_of
             "eligible_positions": sorted(_positions(player)),
             "projected_points_14d": round(_number(row, "forecast"), 1) if row else None,
             "injury_status": player.get("injury_status"),
+            "availability_evidence": row.get("availability_evidence") if row else None,
             "reason": reason,
         })
 

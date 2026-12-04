@@ -30,9 +30,15 @@ def combine_forecasts(players, forecasts):
         14: ("14d", ("forecast", "lower80", "upper80", "games", "trend",
                      "emerging_candidate", "injury_review", "if_next_game_missed",
                      "volatility15", "uncertainty_group", "interval_method",
-                     "uncertainty_half_width", "role_shift", "production_shift")),
+                     "uncertainty_half_width", "role_shift", "production_shift",
+                     "opportunity", "opportunity_drivers", "next_game_play_probability",
+                     "next_game_minutes_if_playing", "next_game_workload_factor",
+                     "availability_evidence", "consecutive_misses", "returning", "report",
+                     "injury_detail", "injury_observed_at", "teammate_minutes_delta",
+                     "teammate_involvement_delta")),
     }
     for number, (horizon, fields) in horizons.items():
+        fields = (*fields, "expected_games", "opportunity_adjustment")
         selected = forecasts.loc[forecasts["horizon"] == number].copy()
         if selected.empty:
             continue
@@ -47,7 +53,7 @@ def combine_forecasts(players, forecasts):
             "if_next_game_missed": "if_next_game_missed_14d",
         }
         for field in ("volatility15", "uncertainty_group", "interval_method",
-                      "uncertainty_half_width"):
+                      "uncertainty_half_width", "expected_games", "opportunity_adjustment"):
             rename[field] = f"{field}_{horizon}"
         if number == 14:
             rename.update({"role_shift": "role_shift_14d",
@@ -60,7 +66,11 @@ def combine_forecasts(players, forecasts):
                    "points_14d", "low_14d", "high_14d", "games_14d",
                    "if_next_game_missed_14d", "volatility15_7d",
                    "uncertainty_half_width_7d", "volatility15_14d",
-                   "uncertainty_half_width_14d"):
+                   "uncertainty_half_width_14d", "expected_games_7d", "expected_games_14d",
+                   "opportunity_adjustment_7d", "opportunity_adjustment_14d",
+                   "next_game_play_probability", "next_game_minutes_if_playing",
+                   "next_game_workload_factor", "consecutive_misses",
+                   "teammate_minutes_delta", "teammate_involvement_delta"):
         if column in result:
             result[column] = pd.to_numeric(result[column], errors="coerce")
     if "emerging_candidate" in result:

@@ -1,5 +1,6 @@
 """Calendar-horizon ETown forecasts. Run with python -m forecast."""
 import argparse
+from contextlib import closing
 from datetime import datetime
 import json
 from pathlib import Path
@@ -12,6 +13,10 @@ from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.linear_model import Ridge
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
+
+from .opportunity import (FRESHNESS, PRESSURE, SEVERITY, SUSTAINABLE, TEMPORARY,
+                          WATCH, InjuryHistory, injury_watch, prepare_boxes)
+from .opportunity_backtest import OpportunityModel
 
 STAT = {0:"pts", 1:"blk", 2:"stl", 3:"ast", 6:"reb", 11:"turnovers",
         14:"fga", 15:"ftm", 16:"fta", 17:"three_pm"}
@@ -117,7 +122,7 @@ def samples(games, players, today, horizons=(7,14)):
                     games_n = int(((dates>=day)&(dates<day+h)).sum())
                     future = rows[(rows.day>=day)&(rows.day<day+h)&(rows.team_id==team)]
                     pace = ((finished>=day-21)&(finished<day)).sum()*h/min(21,day-sg.day.min())
-                    records.append(dict(**f, day=day, horizon=h, player_id=pid,
+                    records.append(dict(**f, season=season, day=day, horizon=h, player_id=pid,
                         player=prior.player.iloc[-1], team_id=team, games=games_n, pace=pace,
                         target=np.nan if live else future.fp.sum(), live=live))
     return pd.DataFrame(records)
@@ -226,7 +231,7 @@ def volatility_interval_radii(calibration_volatility, errors, forecast_volatilit
     }
 
 
-def evaluate(rows):
+def evaluate(rows, opportunity_model=None):
     past = rows[~rows.live]
     days = np.sort(past.day.unique())
     validation, calibration, test = days[[int(len(days)*p) for p in (.45,.64,.8)]]
@@ -314,7 +319,7 @@ def evaluate(rows):
             model=name, validation_mae=float(validation_mae), test_mae=float(test_mae),
             validation_delta=float(validation_mae-validation_baseline_mae),
             test_delta=float(test_mae-test_baseline_mae)))
-    return live, dict(trend_check=trend_check, selected=winner,test_rows=len(hold),test_origins=int(hold.day.nunique()),
+    report = dict(trend_check=trend_check, selected=winner,test_rows=len(hold),test_origins=int(hold.day.nunique()),
         change_check=change_check, model_challengers=challenger_results,
         validation_baseline_mae=float(validation_baseline_mae),
         test_baseline_mae=float(test_baseline_mae),
@@ -330,6 +335,10 @@ def evaluate(rows):
             test_groups=candidate_group_check),
         models=scores,
         boundaries=[str(pd.Timestamp("1970-01-01")+pd.Timedelta(days=int(d)))[:10] for d in (validation,calibration,test)])
+    if opportunity_model is not None:
+        report["opportunity_replay"] = opportunity_model.replay(
+            hold.assign(baseline_forecast=held, radius=selected_radii))
+    return live, report
 
 
 def main():
@@ -339,8 +348,11 @@ def main():
     args=parser.parse_args()
     now=datetime.now(ZoneInfo("America/New_York"))
     today=now.date().toordinal()-datetime(1970,1,1).toordinal()
-    with sqlite3.connect(args.db.resolve().as_uri()+"?mode=ro",uri=True) as db:
-        snap=db.execute("SELECT id,scoring_json FROM league_snapshots WHERE league_id=1099215579 AND team_id=5 AND season=2027 ORDER BY observed_at DESC LIMIT 1").fetchone()
+    with closing(sqlite3.connect(args.db.resolve().as_uri()+"?mode=ro",uri=True)) as db:
+        snap=db.execute("""SELECT id, scoring_json, observed_at FROM league_snapshots
+            WHERE league_id=1099215579 AND team_id=5 AND season=2027
+              AND julianday(observed_at) < julianday(?)
+            ORDER BY observed_at DESC, id DESC LIMIT 1""", (now.isoformat(),)).fetchone()
         if not snap:
             parser.error("Sync the private league first")
         games=pd.read_sql("SELECT * FROM games WHERE listed",db)
@@ -349,23 +361,43 @@ def main():
         games["day"]=pd.to_datetime(games.tipoff,utc=True).dt.tz_convert("America/New_York").dt.date.map(lambda d:d.toordinal()-719163)
         if ((games.day==today) & (~games.status.isin(["STATUS_SCHEDULED","STATUS_POSTPONED","STATUS_CANCELED"]))).any():
             parser.error("Run the daily forecast before the first game")
-        players=pd.read_sql("SELECT * FROM player_games",db).merge(games[["game_id","season","day"]]).sort_values("day")
+        players=pd.read_sql("SELECT * FROM player_games",db).merge(
+            games[["game_id","season","day","tipoff"]]).sort_values(["day","game_id"])
         players["fp"]=score(players,json.loads(snap[1]))
-        pool=pd.read_sql("SELECT player_id,status AS availability,injury_status FROM fantasy_players WHERE snapshot_id=?",db,params=(snap[0],))
-        injuries=pd.read_sql("SELECT player_id,status AS report FROM injuries WHERE snapshot_id=(SELECT max(id) FROM injury_snapshots WHERE season=2027) ORDER BY reported_at DESC",db).drop_duplicates("player_id")
+        pool=pd.read_sql("SELECT player_id,player,status AS availability,injury_status FROM fantasy_players WHERE snapshot_id=?",db,params=(snap[0],))
+        risky_tags = [tag for tag, probability in SEVERITY.items() if probability < 1]
+        placeholders = ",".join("?" for _ in risky_tags)
+        recent_designations = {row[0] for row in db.execute(f"""
+            SELECT DISTINCT f.player_id FROM fantasy_players f
+            JOIN league_snapshots s ON s.id=f.snapshot_id
+            WHERE s.league_id=1099215579 AND s.team_id=5 AND s.season=2027
+              AND julianday(s.observed_at) < julianday(?)
+              AND julianday(s.observed_at) >= julianday(?)
+              AND lower(replace(replace(f.injury_status, '_', ' '), '-', ' ')) IN ({placeholders})
+            """, (snap[2], (now - FRESHNESS).isoformat(), *risky_tags))}
+        opportunity = OpportunityModel(prepare_boxes(players), games, InjuryHistory(db))
+        reports, feed_at = opportunity.live_reports(
+            2027, pd.Timestamp(now), pool, snap[2], recent_designations)
+        report = {"opportunity": {"injury_report_replay": opportunity.reported_game_check(),
+                                  "injury_feed_observed_at": feed_at}}
     dataset=samples(games,players,today)
     outputs=[]
-    report={}
     for h,rows in dataset.groupby("horizon"):
-        live,report[int(h)]=evaluate(rows)
+        live,report[int(h)]=evaluate(rows, opportunity)
         outputs.append(live)
-    out=pd.concat(outputs).merge(pool,on="player_id",how="inner").merge(injuries,on="player_id",how="left")
-    out["injury_review"]=out.report.notna() | (~out.injury_status.fillna("UNKNOWN").isin(["ACTIVE","NORMAL","HEALTHY"]))
-    out["if_next_game_missed"] = out.forecast * (out.games-1).clip(lower=0)/out.games.clip(lower=1)
+    contextual = opportunity.adjust_live(pd.concat(outputs), 2027, today, reports)
+    out = contextual.merge(pool.drop(columns="player"), on="player_id", how="inner")
+    if out.empty:
+        parser.error("No live pool players have a usable NBA team and rotation")
     out["as_of_date"] = now.date().isoformat()
-    out["emerging_candidate"]=(out.trend=="supported rise") & ~out.injury_review & out.availability.isin(["FREEAGENT","WAIVERS"])
+    role_signal = out.opportunity.isin([TEMPORARY, SUSTAINABLE, WATCH])
+    out["emerging_candidate"] = (
+        (role_signal | out.trend.eq("supported rise")) & ~out.injury_review
+        & out.opportunity.ne(PRESSURE) & out.games.gt(0)
+        & out.availability.isin(["FREEAGENT", "WAIVERS"]))
     args.out.mkdir(parents=True,exist_ok=True)
     out.drop(columns=["target","live"]).sort_values(["horizon","forecast"],ascending=[True,False]).to_csv(args.out/"players.csv",index=False)
+    injury_watch(contextual, reports).to_csv(args.out/"injury_watch.csv", index=False)
     (args.out/"evaluation.json").write_text(json.dumps(report,indent=2))
     print(json.dumps(report,indent=2),flush=True)
 

@@ -87,6 +87,36 @@ class RecommendationTests(unittest.TestCase):
         self.assertEqual(add["expected_gain_14d"], -20)
         self.assertTrue(any("reverses" in risk for risk in add["risks"]))
 
+    def test_temporary_vacancy_stays_a_stream_and_explains_the_driver(self):
+        roster = [player(1, "Roster guard", "ROSTER", [0], 10, 20)]
+        candidate = player(2, "Replacement", "FREEAGENT", [0], 30, 80)
+        candidate["forecasts"][14].update(
+            opportunity="temporary vacancy", opportunity_drivers="Absent starter",
+            emerging_candidate="true", injury_review="false")
+        result = build_recommendations(roster, [candidate], self.settings, self.backtest,
+                                       self.snapshot, "2026-12-04")
+        add = result["summary"]["recommendations"][0]
+        self.assertEqual(add["type"], "short_term_stream")
+        self.assertIn("Absent starter", " ".join(add["risks"]))
+
+        candidate["forecasts"][7]["forecast"] = "14"
+        result = build_recommendations(roster, [candidate], self.settings, self.backtest,
+                                       self.snapshot, "2026-12-04")
+        self.assertEqual(result["summary"]["recommendations"], [])
+        self.assertIn("Absent starter", result["summary"]["watchlist"][0]["reason"])
+
+    def test_model_injury_review_overrides_stale_tag_and_protects_inferred_absences(self):
+        absent = player(1, "Absent guard", "ROSTER", [0], 5, 10)
+        cleared = player(2, "Cleared guard", "FREEAGENT", [0], 30, 80, injury="OUT")
+        active = player(3, "Active guard", "ROSTER", [0], 10, 20)
+        absent["forecasts"][14].update(
+            injury_review="true", next_game_play_probability=".2", availability_evidence="observed absence")
+        cleared["forecasts"][14]["injury_review"] = "false"
+        result = build_recommendations([absent, active], [cleared], self.settings, self.backtest,
+                                       self.snapshot, "2026-12-04")
+        self.assertEqual(result["summary"]["recommendations"][0]["replaces"], "Active guard")
+        self.assertIn("20%", result["summary"]["holds"][0]["reason"])
+
 
 if __name__ == "__main__":
     unittest.main()

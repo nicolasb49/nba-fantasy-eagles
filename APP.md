@@ -32,15 +32,15 @@ Open the local URL printed by Streamlit (normally `http://127.0.0.1:8501`). The 
 
 Each step runs sequentially. A failure is shown in the app and stops later steps. Existing output files are retained; the dashboard warns when recommendations do not match today's date or latest roster snapshot. The app does not refresh on page load and does not submit ESPN transactions. SQLite, forecast files, recommendation reports, and cookies remain local and are ignored by Git.
 
-For a non-default data directory, set `FANTASY_DATA_DIR=/absolute/path` before starting Streamlit. The directory uses the same filenames as `data/`: `fantasy.sqlite`, `forecasts/players.csv`, `forecasts/evaluation.json`, and `recommendations.json`.
+For a non-default data directory, set `FANTASY_DATA_DIR=/absolute/path` before starting Streamlit. The directory uses `fantasy.sqlite`, `forecasts/players.csv`, `forecasts/injury_watch.csv`, `forecasts/evaluation.json` and `recommendations.json`.
 
 ## Dashboard sections
 
 - **Roster overview:** current roster, 7-/14-day projected points and game counts, uncertainty bounds, injury designations, and lower-projection roster slots.
 - **Add / Drop:** ranked alternatives, paired drop, positional fit, schedule-aware expected gain, forecast risks, league acquisition and lock settings, Holds, and Watchlist.
-- **Emerging players:** injury-screened available-player rankings for either forecast horizon.
-- **Player analysis:** player forecast intervals with the uncertainty method/group, current role and production shift signals, and historical league-scored game log with a five-game trend line.
-- **Backtest & trends:** chronological held-out MAE/RMSE, pooled and volatility-conditioned interval results, shadow comparisons for recency/feature challengers, model selection, and historical change-signal persistence.
+- **Emerging players** ranks available players by forecast horizon and opportunity type. The injury watch shows source reports, observed absences and returns.
+- **Player analysis** shows estimated availability and minutes, teammate drivers, projection intervals, recent role changes and the league-scored game log.
+- **Backtest & trends** reports historical forecast error, interval coverage, role-signal persistence, the box-score rotation replay and pregame injury report coverage.
 
 The roster's summed forecast is a player-total reference, not a lineup-optimized matchup projection. Individual prediction intervals are not calibrated intervals for the difference between an add/drop pair. The historical evaluation cannot replay transactions because earlier fantasy pool, roster, and acquisition snapshots were not collected. See [FORECASTS.md](FORECASTS.md) and [RECOMMENDATIONS.md](RECOMMENDATIONS.md) for modeling and decision limitations.
 
