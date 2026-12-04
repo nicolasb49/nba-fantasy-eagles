@@ -105,3 +105,7 @@ SELECT count(*) AS unresolved_entries FROM unresolved_box_entries;
 PRAGMA integrity_check;
 PRAGMA foreign_key_check;
 ```
+
+## Forecasts
+
+Generate 7- and 14-day player projections, prediction intervals and emerging-player flags with the [forecast workflow and backtest](FORECASTS.md).
