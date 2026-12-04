@@ -102,6 +102,8 @@ def sync_league(db, season, league_id, team_id):
                        ((sid, *row) for row in snapshot.teams))
         db.executemany("INSERT INTO fantasy_roster_entries VALUES (?,?,?,?,?,?,?)",
                        ((sid, *row) for row in snapshot.roster_entries))
+        db.executemany("INSERT INTO fantasy_stream_players VALUES (?,?,?,?,?,?,?,?)",
+                       ((sid, *row) for row in snapshot.stream_players))
     return (f"{season}: saved {len(snapshot.teams)} teams, "
             f"{len(snapshot.roster_entries)} roster assignments, "
             f"and {len(snapshot.players)} players in the roster and free-agent/waiver view")

@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 
 from .http import FANTASY, SourceError, fantasy_cookie, fetch
@@ -12,6 +12,7 @@ class LeagueSnapshot:
     players: list[tuple]
     teams: list[tuple]
     roster_entries: list[tuple]
+    stream_players: list[tuple] = field(default_factory=list)
 
 
 def league_snapshot(season, league_id, team_id, get=fetch, headers=None, page_size=100):
@@ -32,7 +33,7 @@ def league_snapshot(season, league_id, team_id, get=fetch, headers=None, page_si
     if team_id not in team_ids:
         raise SourceError(f"Team {team_id} is missing from this league")
 
-    teams, roster_entries, players = [], [], []
+    teams, roster_entries, players, stream_players = [], [], [], []
     seen = set()
 
     def read_player(entry):
@@ -41,6 +42,12 @@ def league_snapshot(season, league_id, team_id, get=fetch, headers=None, page_si
             raise SourceError("Overlapping fantasy roster or pool pages; retry sync")
         seen.add(pid)
         return pid, entry["fullName"], json.dumps(entry["eligibleSlots"]), entry.get("injuryStatus")
+
+    def add_stream_player(pid, pool_entry):
+        player = pool_entry["player"]
+        stream_players.append((pid, player.get("defaultPositionId"), player.get("proTeamId"),
+                               player.get("droppable"), pool_entry.get("rosterLocked"),
+                               pool_entry.get("lineupLocked"), pool_entry.get("waiverProcessDate")))
 
     for team in league["teams"]:
         tid = team["id"]
@@ -51,6 +58,7 @@ def league_snapshot(season, league_id, team_id, get=fetch, headers=None, page_si
             roster_entries.append((tid, pid, name, slot, positions, injury))
             if tid == team_id:
                 players.append((pid, name, "ROSTER", slot, positions, injury))
+                add_stream_player(pid, entry["playerPoolEntry"])
     period = league["scoringPeriodId"]
     offset = 0
     while True:
@@ -65,7 +73,8 @@ def league_snapshot(season, league_id, team_id, get=fetch, headers=None, page_si
                 raise SourceError("Unexpected availability status in fantasy pool")
             pid, name, positions, injury = read_player(entry["player"])
             players.append((pid, name, entry["status"], None, positions, injury))
+            add_stream_player(pid, entry)
         if len(batch) < page_size:
             break
         offset += len(batch)
-    return LeagueSnapshot(period, settings, scoring, players, teams, roster_entries)
+    return LeagueSnapshot(period, settings, scoring, players, teams, roster_entries, stream_players)

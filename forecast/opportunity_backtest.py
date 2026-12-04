@@ -50,7 +50,7 @@ class OpportunityModel:
         complete = c.status.eq("STATUS_SCHEDULED") if live else c.final.eq(1)
         return dict(tuple(c[in_window & complete].groupby("team_id")))
 
-    def adjust_live(self, frame, season, day, reports):
+    def adjust_live(self, frame, season, day, reports, daily=None):
         rotations, mismatches = self._rotations(season, day, reports)
         results = []
         for horizon, rows in frame.groupby("horizon"):
@@ -64,6 +64,16 @@ class OpportunityModel:
                 for row in players.itertuples():
                     result = rotation.summarize(row.player_id, scenarios, row.forecast)
                     results.append({"row_index": row.Index, **result})
+                    if daily is not None and horizon == 14 and scenarios:
+                        index = rotation.index[row.player_id]
+                        rate = row.forecast / len(scenarios)
+                        for fixture, scenario in zip(schedule.itertuples(), scenarios):
+                            daily.append({
+                                "player_id": row.player_id, "nba_team_id": team,
+                                "game_id": fixture.game_id, "tipoff": fixture.tipoff,
+                                "points": rotation.points(rate, index, scenario),
+                                "play_probability": float(scenario.play[index]),
+                            })
         if not results:
             return frame.iloc[:0]
         adjustments = pd.DataFrame(results).set_index("row_index")

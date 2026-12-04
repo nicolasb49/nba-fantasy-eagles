@@ -114,4 +114,6 @@ Generate 7- and 14-day player projections, prediction intervals and an injury wa
 
 Turn current forecasts into roster-specific, advisory Add/Drop/Hold/Watchlist suggestions with the [recommendation workflow and backtest notes](RECOMMENDATIONS.md). Recommendations are local only; no ESPN transactions are submitted.
 
+Plan multiple scoring days against ESPN's current signing budget with `python3 -m streaming` or the dashboard's **Streaming** tab. [Multi-day streaming planner](RECOMMENDATIONS.md#multi-day-streaming-planner)
+
 Run the integrated local dashboard for roster forecasts, ranked recommendations, emerging players, historical player trends, and model evaluation. Follow the [dashboard setup guide](APP.md); install its dependencies with `python3 -m pip install -r requirements-app.txt`, then launch with `streamlit run app.py --server.address 127.0.0.1`.

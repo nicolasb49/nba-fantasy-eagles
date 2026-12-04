@@ -289,9 +289,8 @@ def build_recommendations(roster, available, settings, backtest, snapshot, as_of
         "roster_size": len(roster),
         "lineup_slots": {str(k): int(v) for k, v in lineup_slots.items() if int(v) > 0},
         "position_limits_raw": roster_settings.get("positionLimits", {}),
-        "note": ("Current acquisition usage is not stored, so remaining weekly adds cannot be "
-                 "calculated. Position limits are preserved as ESPN slot IDs; no undocumented "
-                 "interpretation is applied."),
+        "note": ("This report evaluates standalone replacements. The Streaming view retrieves "
+                 "live signing capacity and applies lineup and roster constraints."),
     }
 
     historical = {}

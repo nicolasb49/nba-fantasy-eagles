@@ -1,6 +1,6 @@
 # Forecasts and emerging players
 
-From the repository root, install the ML dependencies in a Python 3.13 environment. Refresh the database, then run the daily forecast before the first NBA game of the day.
+From the repository root, install the ML dependencies in a Python 3.13 environment. Refresh the database, then run the forecast. On a day when games have already started, each live projection covers the remaining scheduled games.
 
 ```sh
 python3 -m pip install -r requirements-ml.txt
@@ -9,7 +9,7 @@ python3 -m forecast
 python3 -m unittest discover -s tests
 ```
 
-The command trains from SQLite and writes `data/forecasts/players.csv`, `injury_watch.csv` and `evaluation.json`. Each forecast covers today through day 6 or day 13, using the America/New_York basketball calendar. Filter the forecast on `availability=ROSTER` for team 5 or on `emerging_candidate=True` for free agents and waiver players with a role or production signal and a clear availability screen. Rank candidates within one horizon. A player needs a current-season box-score record in the preceding 28 days to receive a points estimate. The injury watch includes identified reports for players without projections.
+The command trains from SQLite and writes `data/forecasts/players.csv`, `daily_games.csv`, `injury_watch.csv` and `evaluation.json`. Each forecast covers today through day 6 or day 13, using the America/New_York basketball calendar. Filter the forecast on `availability=ROSTER` for team 5 or on `emerging_candidate=True` for free agents and waiver players with a role or production signal and a clear availability screen. Rank candidates within one horizon. A player needs a current-season box-score record in the preceding 28 days to receive a points estimate. The injury watch includes identified reports for players without projections. The daily-game export contains the expected points and play estimate for each unstarted game from the 14-day model. The streaming planner checks the forecast timestamp and league snapshot ID across both forecast files.
 
 ## Target and evidence
 

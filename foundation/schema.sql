@@ -56,6 +56,12 @@ CREATE TABLE IF NOT EXISTS fantasy_roster_entries (
 );
 CREATE INDEX IF NOT EXISTS fantasy_rosters_by_team
     ON fantasy_roster_entries(snapshot_id, team_id);
+CREATE TABLE IF NOT EXISTS fantasy_stream_players (
+    snapshot_id INTEGER NOT NULL, player_id INTEGER NOT NULL, default_position INTEGER,
+    nba_team_id INTEGER, droppable INTEGER, roster_locked INTEGER, lineup_locked INTEGER,
+    waiver_at_ms INTEGER, PRIMARY KEY (snapshot_id, player_id),
+    FOREIGN KEY (snapshot_id, player_id) REFERENCES fantasy_players(snapshot_id, player_id)
+);
 CREATE VIEW IF NOT EXISTS player_trends AS
 SELECT p.*, g.season, g.tipoff, p.team_id = g.home_id AS at_home,
        CASE WHEN p.team_id = g.home_id THEN g.away_id ELSE g.home_id END AS opponent_id,

@@ -356,11 +356,12 @@ def main():
         if not snap:
             parser.error("Sync the private league first")
         games=pd.read_sql("SELECT * FROM games WHERE listed",db)
-        if games.loc[games.final==1,"box_fetched_at"].isna().any():
-            parser.error("Sync missing final box scores first")
-        games["day"]=pd.to_datetime(games.tipoff,utc=True).dt.tz_convert("America/New_York").dt.date.map(lambda d:d.toordinal()-719163)
-        if ((games.day==today) & (~games.status.isin(["STATUS_SCHEDULED","STATUS_POSTPONED","STATUS_CANCELED"]))).any():
-            parser.error("Run the daily forecast before the first game")
+        tipoffs = pd.to_datetime(games.tipoff, utc=True)
+        games["day"] = tipoffs.dt.tz_convert("America/New_York").dt.date.map(
+            lambda d: d.toordinal() - 719163)
+        if games.loc[games.final.eq(1) & games.day.lt(today), "box_fetched_at"].isna().any():
+            parser.error("Sync missing final box scores from previous days first")
+        games.loc[games.status.eq("STATUS_SCHEDULED") & tipoffs.le(now), "status"] = "LEAD_TIME_PASSED"
         players=pd.read_sql("SELECT * FROM player_games",db).merge(
             games[["game_id","season","day","tipoff"]]).sort_values(["day","game_id"])
         players["fp"]=score(players,json.loads(snap[1]))
@@ -385,11 +386,14 @@ def main():
     for h,rows in dataset.groupby("horizon"):
         live,report[int(h)]=evaluate(rows, opportunity)
         outputs.append(live)
-    contextual = opportunity.adjust_live(pd.concat(outputs), 2027, today, reports)
+    daily = []
+    contextual = opportunity.adjust_live(pd.concat(outputs), 2027, today, reports, daily)
     out = contextual.merge(pool.drop(columns="player"), on="player_id", how="inner")
     if out.empty:
         parser.error("No live pool players have a usable NBA team and rotation")
     out["as_of_date"] = now.date().isoformat()
+    out["forecast_at"] = now.isoformat()
+    out["league_snapshot_id"] = snap[0]
     role_signal = out.opportunity.isin([TEMPORARY, SUSTAINABLE, WATCH])
     out["emerging_candidate"] = (
         (role_signal | out.trend.eq("supported rise")) & ~out.injury_review
@@ -397,6 +401,10 @@ def main():
         & out.availability.isin(["FREEAGENT", "WAIVERS"]))
     args.out.mkdir(parents=True,exist_ok=True)
     out.drop(columns=["target","live"]).sort_values(["horizon","forecast"],ascending=[True,False]).to_csv(args.out/"players.csv",index=False)
+    pd.DataFrame(daily, columns=["player_id", "nba_team_id", "game_id", "tipoff", "points",
+                                 "play_probability"]).assign(
+        forecast_at=now.isoformat(), league_snapshot_id=snap[0]).to_csv(
+            args.out/"daily_games.csv", index=False)
     injury_watch(contextual, reports).to_csv(args.out/"injury_watch.csv", index=False)
     (args.out/"evaluation.json").write_text(json.dumps(report,indent=2))
     print(json.dumps(report,indent=2),flush=True)

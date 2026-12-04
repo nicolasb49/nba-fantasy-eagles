@@ -24,6 +24,7 @@ FORECAST_PATH = FORECAST_DIR / "players.csv"
 EVALUATION_PATH = FORECAST_DIR / "evaluation.json"
 INJURY_WATCH_PATH = FORECAST_DIR / "injury_watch.csv"
 RECOMMENDATION_PATH = DATA_DIR / "recommendations.json"
+STREAMING_PATH = DATA_DIR / "streaming.json"
 LEAGUE_ID = 1099215579
 TEAM_ID = 5
 SEASON = 2027
@@ -33,7 +34,7 @@ st.set_page_config(page_title="NBA Fantasy Eagles", layout="wide")
 
 def _signature():
     paths = (DB_PATH, DB_PATH.with_name(DB_PATH.name + "-wal"), FORECAST_PATH,
-             EVALUATION_PATH, INJURY_WATCH_PATH, RECOMMENDATION_PATH)
+             EVALUATION_PATH, INJURY_WATCH_PATH, RECOMMENDATION_PATH, STREAMING_PATH)
     mtimes = []
     for path in paths:
         try:
@@ -68,10 +69,18 @@ def _load_data(signature):
             SELECT observed_at FROM injury_snapshots
             WHERE season=? ORDER BY observed_at DESC, id DESC LIMIT 1
             """, (SEASON,)).fetchone()
+        schedule_fetched = db.execute("SELECT fetched_at FROM schedule_sync WHERE season=?",
+                                      (SEASON,)).fetchone()
     forecasts = pd.read_csv(FORECAST_PATH) if FORECAST_PATH.is_file() else pd.DataFrame()
     evaluation = json.loads(EVALUATION_PATH.read_text()) if EVALUATION_PATH.is_file() else {}
     recommendations = (
         json.loads(RECOMMENDATION_PATH.read_text()) if RECOMMENDATION_PATH.is_file() else {})
+    streaming = json.loads(STREAMING_PATH.read_text()) if STREAMING_PATH.is_file() else {}
+    streaming_stale = bool(streaming and (
+        streaming["league_snapshot_id"] != snapshot["id"]
+        or FORECAST_PATH.is_file() and FORECAST_PATH.stat().st_mtime_ns > STREAMING_PATH.stat().st_mtime_ns
+        or any(datetime.fromisoformat(stamp[0]) > datetime.fromisoformat(streaming["forecast_at"])
+               for stamp in (latest_injury, schedule_fetched) if stamp)))
     return {
         "snapshot": dict(snapshot),
         "players": combine_forecasts(players, forecasts),
@@ -81,6 +90,8 @@ def _load_data(signature):
         "injury_watch": pd.read_csv(INJURY_WATCH_PATH) if INJURY_WATCH_PATH.is_file() else pd.DataFrame(),
         "evaluation": evaluation,
         "recommendations": recommendations,
+        "streaming": streaming,
+        "streaming_stale": streaming_stale,
         "latest_injury_at": latest_injury[0] if latest_injury else None,
     }
 
@@ -117,6 +128,8 @@ def _refresh_all():
     forecast_arg = ["--db", str(DB_PATH), "--out", str(FORECAST_DIR)]
     recommendation_args = ["--db", str(DB_PATH), "--forecasts", str(FORECAST_DIR),
                            "--out", str(RECOMMENDATION_PATH)]
+    streaming_args = ["--db", str(DB_PATH), "--forecasts", str(FORECAST_DIR),
+                      "--out", str(STREAMING_PATH)]
     commands = [
         ("Sync ESPN schedules, box scores, injuries and league", [
             sys.executable, "-m", "foundation", "all", *db_arg]),
@@ -124,6 +137,8 @@ def _refresh_all():
             sys.executable, "-m", "forecast", *forecast_arg]),
         ("Build advisory roster recommendations", [
             sys.executable, "-m", "recommendations", *recommendation_args]),
+        ("Read live ESPN acquisition capacity and optimize streaming", [
+            sys.executable, "-m", "streaming", *streaming_args]),
     ]
     if _run_commands(commands, "Refreshing data and predictions"):
         st.cache_data.clear()
@@ -194,6 +209,75 @@ def _league_teams(data):
                 .rename(columns={"team_name": "Team", "player": "Player", "lineup_slot": "Lineup slot",
                                  "positions": "Eligible positions", "injury_status": "ESPN injury status"}),
                 hide_index=True, width="stretch")
+
+
+def _streaming(data):
+    if st.button("Refresh and recalculate streaming", key="refresh_streaming"):
+        _refresh_all()
+    report = data["streaming"]
+    if not report:
+        st.info("Refresh to retrieve the live acquisition budget and plan the rest of the matchup.")
+        return
+    generated = datetime.fromisoformat(report["generated_at"])
+    current_time = datetime.now(generated.tzinfo)
+    deadlines = [datetime.fromisoformat(row["before"]) for row in report["plans"]["optimizer"]["days"]
+                 if row["moves_open"] and row["actions"]]
+    if (data["streaming_stale"] or generated.date() != current_time.date()
+            or any(deadline <= current_time for deadline in deadlines)):
+        st.warning("The scoring day, roster, forecast or deadline has changed. Refresh before using this plan.")
+    local = generated.astimezone(ZoneInfo("Europe/Berlin"))
+    budget = report["acquisitions"]
+    st.caption(f"Matchup {report['matchup']} · Last calculated {local:%d %b %Y, %H:%M %Z}")
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Matchup add limit", budget["matchup_limit"] if budget["matchup_limit"] is not None else "Unlimited")
+    m2.metric("Adds used", budget["used"])
+    m3.metric("Adds remaining", budget["remaining"] if budget["remaining"] is not None else "Unlimited")
+    if budget["pending"]:
+        st.caption(f"Planning budget reserves {budget['pending']} for pending ESPN acquisitions.")
+    st.write(report["decision"])
+
+    plans = report["plans"]
+    available = {plan["label"]: plan for plan in plans.values() if plan}
+    summary = pd.DataFrame([{
+        "Strategy": plan["label"], "Adds": plan["acquisitions"],
+        "Projected lineup points": plan["points"], "Gain vs hold": plan["incremental_points"],
+        "First move": next((row["date"] for row in plan["days"] if row["actions"]), "Hold"),
+    } for plan in available.values()])
+    st.dataframe(summary, hide_index=True, width="stretch")
+    strategy = available[st.selectbox("Daily plan for", list(available), key="streaming_strategy")]
+    st.caption("Scoring dates use NBA Eastern time. Action deadlines use your local time.")
+
+    def actions(row):
+        labels = []
+        for action in row["actions"]:
+            value = f"{action['action']} {action['player']}"
+            if action.get("available_after"):
+                release = datetime.fromisoformat(action["available_after"]).astimezone(ZoneInfo("Europe/Berlin"))
+                value += f" · processes {release:%d %b %H:%M %Z}"
+            if action.get("drop"):
+                value += f" / drop {action['drop']}"
+            labels.append(value)
+        return " · ".join(labels) if labels else "Hold"
+
+    st.dataframe(pd.DataFrame([{
+        "Scoring date": row["date"], "Moves": actions(row),
+        "Deadline": (datetime.fromisoformat(row["before"]).astimezone(ZoneInfo("Europe/Berlin"))
+                     .strftime("%d %b %H:%M %Z") if row["moves_open"] else "Locked"),
+        "Lineup points": row["points"], "Gain vs hold": row["incremental_points"],
+    } for row in strategy["days"]]), hide_index=True, width="stretch")
+    for risk in strategy["risks"]:
+        st.warning(risk)
+    with st.expander("Lineup assignments and protected players"):
+        lineup = pd.DataFrame([{"Date": row["date"], "Slot": item["slot"], "Player": item["player"],
+                                "Expected points": item["points"], "Play estimate": item["play_probability"]}
+                               for row in strategy["days"] for item in row["lineup"]])
+        if not lineup.empty:
+            st.dataframe(lineup, hide_index=True, width="stretch",
+                         column_config={"Play estimate": st.column_config.NumberColumn(format="percent")})
+        st.write("Protected · " + ", ".join(report["protected_players"]))
+        if report["streamable_roster_players"]:
+            st.write("Eligible to stream · " + ", ".join(report["streamable_roster_players"]))
+        st.caption(" ".join(report["risks"]))
 
 
 def _number(value, digits=1):
@@ -280,8 +364,8 @@ with st.sidebar:
     if recommendation_stale:
         st.warning("Recommendations do not match today's date or latest roster snapshot.")
 
-roster_tab, league_tab, moves_tab, emerging_tab, player_tab, backtest_tab = st.tabs([
-    "Roster overview", "League teams", "Add / Drop", "Emerging players",
+roster_tab, league_tab, moves_tab, streaming_tab, emerging_tab, player_tab, backtest_tab = st.tabs([
+    "Roster overview", "League teams", "Add / Drop", "Streaming", "Emerging players",
     "Player analysis", "Backtest & trends"])
 
 with roster_tab:
@@ -381,6 +465,9 @@ with moves_tab:
     backtest_limit = report.get("historical_backtest", {}).get("limitation")
     if backtest_limit:
         st.caption(backtest_limit)
+
+with streaming_tab:
+    _streaming(data)
 
 with emerging_tab:
     st.subheader("Emerging available players")
