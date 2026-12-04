@@ -1,0 +1,86 @@
+import unittest
+
+from recommendations.__main__ import build_recommendations
+
+
+def player(pid, name, status, positions, fp7, fp14, sample=15, injury="ACTIVE", report=""):
+    return {
+        "player_id": pid,
+        "player": name,
+        "status": status,
+        "eligible_slots": positions,
+        "injury_status": injury,
+        "report": report,
+        "forecasts": {
+            7: {"forecast": str(fp7), "games": "2", "lower80": str(fp7 - 20),
+                "upper80": str(fp7 + 20), "sample": str(sample), "trend": "supported rise"},
+            14: {"forecast": str(fp14), "games": "4", "lower80": str(fp14 - 35),
+                 "upper80": str(fp14 + 35), "sample": str(sample), "trend": "supported rise"},
+        },
+    }
+
+
+class RecommendationTests(unittest.TestCase):
+    def setUp(self):
+        self.settings = {
+            "acquisitionSettings": {"acquisitionType": "WAIVERS_TRADITIONAL",
+                                    "acquisitionLimit": -1, "matchupAcquisitionLimit": 3,
+                                    "matchupLimitPerScoringPeriod": True,
+                                    "waiverProcessDays": ["SUNDAY"], "waiverProcessHour": 8,
+                                    "waiverHours": 24, "isUsingAcquisitionBudget": False},
+            "rosterSettings": {"lineupSlotCounts": {"0": 1, "11": 3},
+                               "positionLimits": {"5": 4}},
+        }
+        self.snapshot = {"league_id": 1, "team_id": 5, "season": 2027, "period": 2,
+                         "observed_at": "2026-12-04"}
+        self.backtest = {"7": {"selected": "ridge", "models": [{"model": "ridge", "mae": 2}]},
+                         "14": {"selected": "boosting", "models": [{"model": "boosting", "mae": 4}],
+                                "trend_check": {"supported rise": {"rows": 10,
+                                                                   "future_gain_rate": .7}}}}
+
+    def test_selects_same_position_upgrade_and_protects_injured_roster(self):
+        roster = [
+            player(1, "Low scorer", "ROSTER", [0, 11], 10, 20),
+            player(2, "Injured star", "ROSTER", [0, 11], 12, 24, injury="OUT", report="Out"),
+        ]
+        available = [player(3, "Better guard", "FREEAGENT", [0, 11], 30, 80)]
+        available[0]["forecasts"][14]["trend"] = "unconfirmed rise"
+        result = build_recommendations(roster, available, self.settings, self.backtest,
+                                       self.snapshot, "2026-12-04")
+        add = result["summary"]["recommendations"][0]
+        self.assertEqual((add["player"], add["replaces"], add["type"]),
+                         ("Better guard", "Low scorer", "long_term"))
+        self.assertEqual(add["expected_gain_14d"], 60)
+        self.assertTrue(any("unconfirmed rise" in risk for risk in add["risks"]))
+        self.assertIn("Injured star", [item["player"] for item in result["summary"]["holds"]])
+        self.assertFalse(result["transactions_executed"])
+
+    def test_does_not_recommend_injured_adds_or_position_mismatches(self):
+        roster = [player(1, "Center", "ROSTER", [4, 11], 10, 20)]
+        available = [
+            player(2, "Guard", "FREEAGENT", [0, 11], 40, 100),
+            player(3, "Injured center", "WAIVERS", [4, 11], 40, 100,
+                   injury="DAY_TO_DAY", report="Day-To-Day"),
+        ]
+        result = build_recommendations(roster, available, self.settings, self.backtest,
+                                       self.snapshot, "2026-12-04")
+        self.assertEqual(result["summary"]["recommendations"], [])
+        self.assertEqual(len(result["summary"]["holds"]), 1)
+        self.assertTrue(any(item["player"] == "Injured center"
+                            for item in result["summary"]["watchlist"]))
+        self.assertIn("transaction_level_backtest_available",
+                      result["historical_backtest"])
+
+    def test_short_term_stream_is_labeled_when_14_day_gain_reverses(self):
+        roster = [player(1, "Roster guard", "ROSTER", [0, 11], 10, 100)]
+        available = [player(2, "Streaming guard", "WAIVERS", [0, 11], 30, 80)]
+        result = build_recommendations(roster, available, self.settings, self.backtest,
+                                       self.snapshot, "2026-12-04")
+        add = result["summary"]["recommendations"][0]
+        self.assertEqual(add["type"], "short_term_stream")
+        self.assertEqual(add["expected_gain_14d"], -20)
+        self.assertTrue(any("reverses" in risk for risk in add["risks"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

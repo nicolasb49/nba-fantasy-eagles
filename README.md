@@ -109,3 +109,5 @@ PRAGMA foreign_key_check;
 ## Forecasts
 
 Generate 7- and 14-day player projections, prediction intervals and emerging-player flags with the [forecast workflow and backtest](FORECASTS.md).
+
+Turn current forecasts into roster-specific, advisory Add/Drop/Hold/Watchlist suggestions with the [recommendation workflow and backtest notes](RECOMMENDATIONS.md). Recommendations are local only; no ESPN transactions are submitted.
