@@ -63,3 +63,34 @@ On December 4, 2026, ESPN reported two of three acquisitions used in matchup 7, 
 | Add De’Andre Hunter on December 6 if Jenkins is unavailable | 1 | 198.42 | +16.02 |
 
 Both add plans paired the acquisition with Klay Thompson. The primary projection gained 16.13 points on December 5 and zero on the other days. Waiting preserved flexibility at the same projected score. Acquiring earlier reduced the chance of losing the target to a competing add.
+
+## Matchup intelligence
+
+The **Matchup** tab reads the current ESPN score, opponent roster, scoring-period boundaries and next published opponent. The current view compares each legal streaming plan's final score distribution and chances of a win, tie or loss. The upcoming view shows a fixed-roster preview with the opponent's projected starters, injury designations, recent results and open slots by day. Opponent odds are estimated from their best eligible lineup using rostered players. Late adds, lineup changes and injury news can change the result.
+
+```sh
+python -m foundation all
+python -m forecast
+python -m matchup
+```
+
+The command writes `data/matchup.json`. **Refresh matchup analysis** updates ESPN inputs and rebuilds the projections and recommendation. The CLI uses authenticated ESPN reads. [ESPN head-to-head scoring rules](https://support.espn.com/hc/en-us/articles/4669578914324-Scoring-Format)
+
+### Simulation and optimization
+
+- Begin with ESPN's recorded live totals. For games that have started, add only a prorated estimate of unearned points for locked starters, using the remaining NBA game clock. Future games use the existing injury-adjusted daily point and play projections. The next matchup starts from zero and gets a win forecast when its entire scoring window falls inside the daily forecast horizon.
+- Simulate an absence or appearance for each player, then sample the appearance score around the forecast. Per-player noise uses up to 12 past appearances with shrinkage toward a common spread. Shared NBA-game and player-form shocks create correlation across starts, and repeated appearances also share an availability component. Simulated points are rounded to the league's scoring increment and ties follow the league rule. The current league uses no home bonus and records tied point totals separately.
+- A mixed-integer solver maximizes wins over 96 search scenarios with the streaming planner's roster protection, budget and eligibility rules. Evaluate the resulting strategy alongside the points-optimal, hold, wait, immediate, reserve and eligible backup plans. Select on 4,096 separate draws using simulated win chance. Plans within 0.5 percentage points are treated as equivalent for selection, favoring fewer adds and higher expected points. Publish odds and score ranges from another 16,384 common draws. Conditional waivers are shown as alternatives.
+- Opportunity indicators compare expected daily starter points and unused opponent slots. The scenario panel also shows the chance of winning when the opponent scores in their top or bottom quartile or receives a hypothetical 15-point scoring boost. Available starters are chosen before the random outcomes, so simulations cannot use hindsight to move an unexpectedly absent player to the bench.
+
+### Evaluation on December 4, 2026
+
+| Matchup 7 strategy | Expected final score | Win chance |
+| --- | ---: | ---: |
+| Hold the current roster | 720–733 | 39.7% |
+| Add Daniss Jenkins and drop Klay Thompson | 736–733 | 52.5% |
+| Use De’Andre Hunter as the backup | 735–733 | 51.9% |
+
+With the initial score at 537–531, the selected move improved the projected win chance by 12.8 percentage points. The Friday and Saturday acquisition options had the same projection. On Saturday, the opponent had seven unused scoring slots in the projected lineup. In the next matchup the Eagles projected to a 65.9% win chance with both rosters held fixed.
+
+The held-out NBA appearance check covered 4,347 games. An 80% interval using the earlier fitted variance scale covered 80.6% of their league-scored outcomes, compared with 85.3% before scaling. This check uses a trailing player mean on observed appearances. A separate score-only benchmark on 15 completed ESPN matchups achieved a Brier score of 0.114 after the first four days. The local archive lacks full historical roster, waiver and availability snapshots for an end-to-end calibration of the matchup simulator. Tests also cover a case where the lower-mean player increases the probability of winning.

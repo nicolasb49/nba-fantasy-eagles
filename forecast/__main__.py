@@ -366,10 +366,24 @@ def main():
             games[["game_id","season","day","tipoff"]]).sort_values(["day","game_id"])
         players["fp"]=score(players,json.loads(snap[1]))
         pool=pd.read_sql("SELECT player_id,player,status AS availability,injury_status FROM fantasy_players WHERE snapshot_id=?",db,params=(snap[0],))
+        roster_table = db.execute("""
+            SELECT 1 FROM sqlite_master WHERE type='table' AND name='fantasy_roster_entries'
+        """).fetchone()
+        designation_rows = "SELECT snapshot_id, player_id, injury_status FROM fantasy_players"
+        injury_pool = pool
+        if roster_table:
+            designation_rows += """
+                UNION ALL SELECT snapshot_id, player_id, injury_status FROM fantasy_roster_entries
+            """
+            opponent_tags = pd.read_sql("""
+                SELECT player_id, player, injury_status FROM fantasy_roster_entries
+                WHERE snapshot_id=? AND team_id<>5
+            """, db, params=(snap[0],))
+            injury_pool = pd.concat([pool, opponent_tags])
         risky_tags = [tag for tag, probability in SEVERITY.items() if probability < 1]
         placeholders = ",".join("?" for _ in risky_tags)
         recent_designations = {row[0] for row in db.execute(f"""
-            SELECT DISTINCT f.player_id FROM fantasy_players f
+            SELECT DISTINCT f.player_id FROM ({designation_rows}) f
             JOIN league_snapshots s ON s.id=f.snapshot_id
             WHERE s.league_id=1099215579 AND s.team_id=5 AND s.season=2027
               AND julianday(s.observed_at) < julianday(?)
@@ -378,7 +392,7 @@ def main():
             """, (snap[2], (now - FRESHNESS).isoformat(), *risky_tags))}
         opportunity = OpportunityModel(prepare_boxes(players), games, InjuryHistory(db))
         reports, feed_at = opportunity.live_reports(
-            2027, pd.Timestamp(now), pool, snap[2], recent_designations)
+            2027, pd.Timestamp(now), injury_pool, snap[2], recent_designations)
         report = {"opportunity": {"injury_report_replay": opportunity.reported_game_check(),
                                   "injury_feed_observed_at": feed_at}}
     dataset=samples(games,players,today)

@@ -1,5 +1,5 @@
 """Authenticated read-only ESPN inputs for the streaming planner."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 import math
 from zoneinfo import ZoneInfo
@@ -23,6 +23,10 @@ class Matchup:
     pending_adds: int
     pending_players: frozenset
     transactions_locked: bool
+    pairing: dict = field(default_factory=dict, repr=False)
+    teams: dict = field(default_factory=dict, repr=False)
+    schedule: tuple = field(default_factory=tuple, repr=False)
+    final_scoring_day: int | None = None
 
 
 def official_matchup(doc):
@@ -33,6 +37,13 @@ def official_matchup(doc):
     if len(numbers) != 1:
         raise SourceError("ESPN did not identify a unique matchup for the requested scoring day")
     return numbers.pop()
+
+
+def matchup_at(url, day, get, headers):
+    response = get(url + f"?view=mMatchupScore&scoringPeriodId={day}", headers)
+    if response["scoringPeriodId"] != day:
+        raise SourceError("ESPN returned a different scoring day than requested")
+    return official_matchup(response)
 
 
 def _pending(transactions, team_id, last_day):
@@ -82,10 +93,7 @@ def read_matchup(season, league_id, team_id, now, get=fetch, headers=None):
     own_side = next(pairing[side] for side in ("home", "away") if pairing[side]["teamId"] == team_id)
 
     def at(day):
-        response = get(url + f"?view=mMatchupScore&scoringPeriodId={day}", headers)
-        if response["scoringPeriodId"] != day:
-            raise SourceError("ESPN returned a different scoring day than requested")
-        return official_matchup(response)
+        return matchup_at(url, day, get, headers)
 
     known_days = [int(day) for day in own_side.get("pointsByScoringPeriod", {})]
     first = min([current, *known_days])
@@ -103,9 +111,13 @@ def read_matchup(season, league_id, team_id, now, get=fetch, headers=None):
     used = int(totals.get(str(matchup), 0))
     pending_adds, pending_players = _pending(data["transactions"], team_id, last)
     roster = {int(row["playerId"]): row for row in team["roster"]["entries"]}
-    return Matchup(matchup, current, first, last, status["transactionScoringPeriod"],
-                   data["settings"], roster, used, int(counters["acquisitions"]),
-                   pending_adds, pending_players, team["isTransactionLocked"])
+    return Matchup(
+        matchup, current, first, last, status["transactionScoringPeriod"],
+        data["settings"], roster, used, int(counters["acquisitions"]),
+        pending_adds, pending_players, team["isTransactionLocked"],
+        pairing=pairing, teams={row["id"]: row for row in data["teams"]},
+        schedule=tuple(data["schedule"]), final_scoring_day=status["finalScoringPeriod"],
+    )
 
 
 @dataclass(frozen=True)

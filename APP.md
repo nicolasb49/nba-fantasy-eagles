@@ -23,19 +23,21 @@ python -m foundation all
 python -m forecast
 python -m recommendations
 python -m streaming
+python -m matchup
 streamlit run app.py --server.address 127.0.0.1
 ```
 
 Open the local URL printed by Streamlit (normally `http://127.0.0.1:8501`). The checked-in Streamlit config binds to `127.0.0.1` and disables usage telemetry. Refreshes are user initiated from the sidebar:
 
-- **Sync data + update everything** collects ESPN/NBA data and rebuilds forecasts, recommendations and the streaming plan.
+- **Sync data + update everything** collects ESPN/NBA data and rebuilds forecasts, recommendations, streaming plans and matchup simulations.
 - **Update forecasts only** uses the already-collected local database.
 - **Refresh league rosters** in the **League teams** tab updates the ESPN team directory, rosters and free-agent/waiver pool without retraining forecasts.
 - **Refresh and recalculate streaming** in the **Streaming** tab also refreshes the current ESPN signing budget before optimizing.
+- **Refresh matchup analysis** in the **Matchup** tab also loads the live score and opponent lineups before comparing win chances.
 
 Each step runs sequentially. A failure is shown in the app and stops later steps. Existing output files are retained; the dashboard warns when recommendations do not match today's date or latest roster snapshot. The app does not refresh on page load and does not submit ESPN transactions. SQLite, forecast files, recommendation reports, and cookies remain local and are ignored by Git.
 
-For a non-default data directory, set `FANTASY_DATA_DIR=/absolute/path` before starting Streamlit. The directory uses `fantasy.sqlite`, `forecasts/players.csv`, `forecasts/daily_games.csv`, `forecasts/injury_watch.csv`, `forecasts/evaluation.json`, `recommendations.json` and `streaming.json`.
+For a non-default data directory, set `FANTASY_DATA_DIR=/absolute/path` before starting Streamlit. The directory uses `fantasy.sqlite`, `forecasts/players.csv`, `forecasts/daily_games.csv`, `forecasts/injury_watch.csv`, `forecasts/evaluation.json`, `recommendations.json`, `streaming.json` and `matchup.json`.
 
 ## Dashboard sections
 
@@ -43,6 +45,7 @@ For a non-default data directory, set `FANTASY_DATA_DIR=/absolute/path` before s
 - **League teams** shows the last sync time, all fantasy teams and roster counts. Choose a team or view all player assignments, lineup slots, position eligibility and ESPN injury designations.
 - **Add / Drop:** ranked alternatives, paired drop, positional fit, schedule-aware expected gain, forecast risks, league acquisition and lock settings, Holds, and Watchlist.
 - **Streaming** shows live acquisitions remaining, daily Add/Drop pairs, projected starters and the gain from acting today, waiting or keeping the roster.
+- **Matchup** shows the current score, simulated odds by streaming strategy, opponent schedule gaps and a preview of the next opponent.
 - **Emerging players** ranks available players by forecast horizon and opportunity type. The injury watch shows source reports, observed absences and returns.
 - **Player analysis** shows estimated availability and minutes, teammate drivers, projection intervals, recent role changes and the league-scored game log.
 - **Backtest & trends** reports historical forecast error, interval coverage, role-signal persistence, the box-score rotation replay and pregame injury report coverage.

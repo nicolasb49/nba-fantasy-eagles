@@ -25,6 +25,7 @@ EVALUATION_PATH = FORECAST_DIR / "evaluation.json"
 INJURY_WATCH_PATH = FORECAST_DIR / "injury_watch.csv"
 RECOMMENDATION_PATH = DATA_DIR / "recommendations.json"
 STREAMING_PATH = DATA_DIR / "streaming.json"
+MATCHUP_PATH = DATA_DIR / "matchup.json"
 LEAGUE_ID = 1099215579
 TEAM_ID = 5
 SEASON = 2027
@@ -34,7 +35,7 @@ st.set_page_config(page_title="NBA Fantasy Eagles", layout="wide")
 
 def _signature():
     paths = (DB_PATH, DB_PATH.with_name(DB_PATH.name + "-wal"), FORECAST_PATH,
-             EVALUATION_PATH, INJURY_WATCH_PATH, RECOMMENDATION_PATH, STREAMING_PATH)
+             EVALUATION_PATH, INJURY_WATCH_PATH, RECOMMENDATION_PATH, STREAMING_PATH, MATCHUP_PATH)
     mtimes = []
     for path in paths:
         try:
@@ -76,11 +77,14 @@ def _load_data(signature):
     recommendations = (
         json.loads(RECOMMENDATION_PATH.read_text()) if RECOMMENDATION_PATH.is_file() else {})
     streaming = json.loads(STREAMING_PATH.read_text()) if STREAMING_PATH.is_file() else {}
-    streaming_stale = bool(streaming and (
-        streaming["league_snapshot_id"] != snapshot["id"]
-        or FORECAST_PATH.is_file() and FORECAST_PATH.stat().st_mtime_ns > STREAMING_PATH.stat().st_mtime_ns
-        or any(datetime.fromisoformat(stamp[0]) > datetime.fromisoformat(streaming["forecast_at"])
-               for stamp in (latest_injury, schedule_fetched) if stamp)))
+    matchup = json.loads(MATCHUP_PATH.read_text()) if MATCHUP_PATH.is_file() else {}
+
+    def stale(report, path):
+        return bool(report and (
+            report["league_snapshot_id"] != snapshot["id"]
+            or FORECAST_PATH.is_file() and FORECAST_PATH.stat().st_mtime_ns > path.stat().st_mtime_ns
+            or any(datetime.fromisoformat(stamp[0]) > datetime.fromisoformat(report["forecast_at"])
+                   for stamp in (latest_injury, schedule_fetched) if stamp)))
     return {
         "snapshot": dict(snapshot),
         "players": combine_forecasts(players, forecasts),
@@ -91,7 +95,9 @@ def _load_data(signature):
         "evaluation": evaluation,
         "recommendations": recommendations,
         "streaming": streaming,
-        "streaming_stale": streaming_stale,
+        "streaming_stale": stale(streaming, STREAMING_PATH),
+        "matchup": matchup,
+        "matchup_stale": stale(matchup, MATCHUP_PATH),
         "latest_injury_at": latest_injury[0] if latest_injury else None,
     }
 
@@ -130,6 +136,8 @@ def _refresh_all():
                            "--out", str(RECOMMENDATION_PATH)]
     streaming_args = ["--db", str(DB_PATH), "--forecasts", str(FORECAST_DIR),
                       "--out", str(STREAMING_PATH)]
+    matchup_args = ["--db", str(DB_PATH), "--forecasts", str(FORECAST_DIR),
+                    "--out", str(MATCHUP_PATH)]
     commands = [
         ("Sync ESPN schedules, box scores, injuries and league", [
             sys.executable, "-m", "foundation", "all", *db_arg]),
@@ -139,6 +147,8 @@ def _refresh_all():
             sys.executable, "-m", "recommendations", *recommendation_args]),
         ("Read live ESPN acquisition capacity and optimize streaming", [
             sys.executable, "-m", "streaming", *streaming_args]),
+        ("Simulate current and upcoming ESPN matchups", [
+            sys.executable, "-m", "matchup", *matchup_args]),
     ]
     if _run_commands(commands, "Refreshing data and predictions"):
         st.cache_data.clear()
@@ -211,6 +221,19 @@ def _league_teams(data):
                 hide_index=True, width="stretch")
 
 
+def _action_labels(row):
+    labels = []
+    for action in row["actions"]:
+        value = f"{action['action']} {action['player']}"
+        if action.get("available_after"):
+            release = datetime.fromisoformat(action["available_after"]).astimezone(ZoneInfo("Europe/Berlin"))
+            value += f" · processes {release:%d %b %H:%M %Z}"
+        if action.get("drop"):
+            value += f" / drop {action['drop']}"
+        labels.append(value)
+    return " · ".join(labels) if labels else "Hold"
+
+
 def _streaming(data):
     if st.button("Refresh and recalculate streaming", key="refresh_streaming"):
         _refresh_all()
@@ -247,20 +270,8 @@ def _streaming(data):
     strategy = available[st.selectbox("Daily plan for", list(available), key="streaming_strategy")]
     st.caption("Scoring dates use NBA Eastern time. Action deadlines use your local time.")
 
-    def actions(row):
-        labels = []
-        for action in row["actions"]:
-            value = f"{action['action']} {action['player']}"
-            if action.get("available_after"):
-                release = datetime.fromisoformat(action["available_after"]).astimezone(ZoneInfo("Europe/Berlin"))
-                value += f" · processes {release:%d %b %H:%M %Z}"
-            if action.get("drop"):
-                value += f" / drop {action['drop']}"
-            labels.append(value)
-        return " · ".join(labels) if labels else "Hold"
-
     st.dataframe(pd.DataFrame([{
-        "Scoring date": row["date"], "Moves": actions(row),
+        "Scoring date": row["date"], "Moves": _action_labels(row),
         "Deadline": (datetime.fromisoformat(row["before"]).astimezone(ZoneInfo("Europe/Berlin"))
                      .strftime("%d %b %H:%M %Z") if row["moves_open"] else "Locked"),
         "Lineup points": row["points"], "Gain vs hold": row["incremental_points"],
@@ -278,6 +289,123 @@ def _streaming(data):
         if report["streamable_roster_players"]:
             st.write("Eligible to stream · " + ", ".join(report["streamable_roster_players"]))
         st.caption(" ".join(report["risks"]))
+
+
+def _opponent_details(report):
+    with st.expander(f"{report['opponent']} roster and recent results"):
+        st.dataframe(pd.DataFrame(report["opponent_roster"]).rename(columns={
+            "player": "Player", "injury_status": "ESPN injury status", "injured_reserve": "IR",
+            "projected_games": "Games with a projection", "usable_starts": "Projected starts",
+            "points": "Expected starter points",
+        }), hide_index=True, width="stretch")
+        if report["opponent_results"]:
+            st.dataframe(pd.DataFrame(report["opponent_results"]).rename(columns={
+                "matchup": "Matchup", "points": "Their score",
+                "opponent_points": "Points against", "result": "Result",
+            }), hide_index=True, width="stretch")
+
+
+def _matchup(data):
+    if st.button("Refresh matchup analysis", key="refresh_matchup"):
+        _refresh_all()
+    report = data["matchup"]
+    if not report:
+        st.info("Refresh to retrieve the ESPN score and compare simulated matchup strategies.")
+        return
+    refreshed = datetime.fromisoformat(report["generated_at"])
+    now = datetime.now(refreshed.tzinfo)
+    current = report["current"]
+    plans = current["plans"]
+    best = plans[current["strategy"]]
+    expired = any(row["actions"] and datetime.fromisoformat(row["before"]) <= now for row in best["days"])
+    if data["matchup_stale"] or refreshed.date() != now.date() or expired:
+        st.warning("Refresh before using these odds. The scoring day, inputs or move deadlines may have changed.")
+    odds = best["matchup"]
+    st.subheader(f"Matchup {current['matchup']} · {current['opponent']}")
+    synced = refreshed.astimezone(ZoneInfo("Europe/Berlin"))
+    st.caption(f"Through {current['end_date']} (NBA scoring date) · Updated {synced:%d %b %Y, %H:%M %Z}")
+    a, b, c = st.columns(3)
+    a.metric("ESPN score", f"{current['own_banked']:g}–{current['opponent_banked']:g}")
+    b.metric("Projected win chance", f"{odds['win']:.1%}", f"{odds['win_gain_pp']:+.1f} pp vs hold")
+    c.metric("Projected final", f"{odds['own_mean']:.0f}–{odds['opponent_mean']:.0f}")
+    if current["partial_games"]:
+        st.caption(f"NBA games in progress: {current['partial_games']}. The model estimates remaining points "
+                   f"for {current['partial_starters']} locked starters using the live game clock.")
+    st.write(f"Preferred strategy · **{best['label']}**")
+    st.caption(f"Win optimizer {current['solver_status']} · {current['reporting_draws']:,} reporting scenarios")
+    st.caption(f"Win chance with a top-quartile opponent result {odds['win_if_opponent_high']:.1%} · "
+               f"With a bottom-quartile result {odds['win_if_opponent_low']:.1%} · "
+               f"If they score 15 extra points {odds['win_if_opponent_adds_15_points']:.1%}")
+    with st.expander("Score ranges and scoring outcomes"):
+        for label, key in (("Your final score", "own_range"), ("Opponent final score", "opponent_range"),
+                           ("Final margin", "margin_range")):
+            low, median, high = odds[key]
+            st.write(f"{label} · 10th / 50th / 90th {low:g} / {median:g} / {high:g}")
+        st.write(f"Loss {odds['loss']:.1%} · Tie {odds['tie']:.1%}")
+    st.dataframe(pd.DataFrame([{
+        "Strategy": plan["label"], "Adds": plan["acquisitions"],
+        "Win chance": plan["matchup"]["win"],
+        "Win gain vs hold (pp)": round(plan["matchup"]["win_gain_pp"], 1),
+        "Expected final points": round(plan["matchup"]["own_mean"], 1),
+    } for plan in plans.values()]), hide_index=True, width="stretch",
+        column_config={"Win chance": st.column_config.NumberColumn(format="percent")})
+    options = {plan["label"]: key for key, plan in plans.items()}
+    chosen = st.selectbox("Daily matchup plan", list(options),
+                          index=list(options).index(best["label"]), key="matchup_plan")
+    plan = plans[options[chosen]]
+    st.dataframe(pd.DataFrame([{
+        "NBA scoring date": row["date"], "Moves": _action_labels(row),
+        "Deadline (Berlin)": (datetime.fromisoformat(row["before"]).astimezone(ZoneInfo("Europe/Berlin"))
+                             .strftime("%d %b %H:%M %Z") if row["moves_open"] else "Locked"),
+        "Your projected starter points": row["points"],
+        "Opponent projected starter points": rival["points"],
+        "Opponent unused slots": rival["open_scoring_slots"],
+        "Opponent starts below 75% play estimate": rival["at_risk_starts"],
+        "Opponent NBA games": ", ".join(rival["scheduled_games"]),
+    } for row, rival in zip(plan["days"], current["schedule"])]), hide_index=True, width="stretch")
+    for item in current["opportunities"][:2]:
+        st.write(f"{item['date']} · Opponent has {item['open_scoring_slots']} unused slots and "
+                 f"your preferred plan projects {item['projected_owner_edge']:+.1f} points on the day.")
+    for item in current["difficult_days"][:2]:
+        st.write(f"{item['date']} · Opponent projects {abs(item['projected_owner_edge']):.1f} more starter points.")
+    for risk in plan["risks"]:
+        st.caption(risk)
+    _opponent_details(current)
+    st.caption("Opponent projections assume legal lineup choices from the current roster. "
+               "Refresh after roster, schedule, scoring or injury changes.")
+
+    upcoming = report.get("upcoming")
+    if upcoming:
+        st.subheader(f"Next · {upcoming['opponent']}")
+        st.caption(f"Matchup {upcoming['matchup']} · {upcoming['start_date']} to {upcoming['end_date']}")
+        if upcoming.get("forecast"):
+            preview = upcoming["forecast"]
+            st.write(f"With today's rosters · **{preview['win']:.1%}** win chance · "
+                     f"projected final **{preview['own_mean']:.0f}–{preview['opponent_mean']:.0f}**")
+        else:
+            st.caption("The daily forecast covers only part of this matchup.")
+        if upcoming["schedule"]:
+            st.dataframe(pd.DataFrame([{
+                "NBA scoring date": row["date"], "Opponent projected starts": row["usable_starts"],
+                "Opponent projected points": row["points"], "Opponent unused slots": row["open_scoring_slots"],
+                "Opponent NBA games": ", ".join(row["scheduled_games"]),
+            } for row in upcoming["schedule"]]), hide_index=True, width="stretch")
+        _opponent_details(upcoming)
+    elif report.get("upcoming_issue"):
+        st.caption(report["upcoming_issue"])
+    else:
+        st.caption("ESPN has no upcoming opponent published for this team.")
+    with st.expander("Historical evaluation"):
+        evaluation = report["evaluation"]
+        if evaluation.get("test_played_games"):
+            st.write(f"The 80% appearance-score interval covered "
+                     f"{evaluation['coverage80_scaled']:.1%} of "
+                     f"{evaluation['test_played_games']:,} held-out NBA appearances.")
+        replay = evaluation.get("scoreboard_benchmark", {})
+        if replay.get("matches"):
+            st.write(f"Separate score-only benchmark on {replay['matches']} completed ESPN matchups "
+                     f"had a Brier score of {replay['brier']:.3f}.")
+        st.caption("Historical opponent rosters and injuries are insufficient to calibrate the full win model.")
 
 
 def _number(value, digits=1):
@@ -364,8 +492,8 @@ with st.sidebar:
     if recommendation_stale:
         st.warning("Recommendations do not match today's date or latest roster snapshot.")
 
-roster_tab, league_tab, moves_tab, streaming_tab, emerging_tab, player_tab, backtest_tab = st.tabs([
-    "Roster overview", "League teams", "Add / Drop", "Streaming", "Emerging players",
+roster_tab, league_tab, moves_tab, streaming_tab, matchup_tab, emerging_tab, player_tab, backtest_tab = st.tabs([
+    "Roster overview", "League teams", "Add / Drop", "Streaming", "Matchup", "Emerging players",
     "Player analysis", "Backtest & trends"])
 
 with roster_tab:
@@ -468,6 +596,9 @@ with moves_tab:
 
 with streaming_tab:
     _streaming(data)
+
+with matchup_tab:
+    _matchup(data)
 
 with emerging_tab:
     st.subheader("Emerging available players")

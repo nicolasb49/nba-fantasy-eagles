@@ -50,7 +50,14 @@ class Problem:
     position_limits: dict
 
 
-def optimize(problem, budget=None, *, first_day="optional", allow_waivers=False, seconds=8):
+@dataclass(frozen=True)
+class WinTarget:
+    required: np.ndarray
+    outcomes: dict
+
+
+def optimize(problem, budget=None, *, first_day="optional", allow_waivers=False, seconds=8,
+             win_target=None):
     """Solve roster transitions and eligible starter assignment in one MILP."""
     players, days = problem.players, problem.days
     bounds, costs, rows = [], [], []
@@ -85,14 +92,15 @@ def optimize(problem, budget=None, *, first_day="optional", allow_waivers=False,
             constraint([(adds[key], 1), (drops[key], 1)], upper=1)
 
             points = p.points.get(day.date, 0)
-            if p.injured_reserve or p.id in day.frozen or points <= 0:
+            if (p.injured_reserve or p.id in day.frozen
+                    or points <= 0 and (win_target is None or day.date not in p.points)):
                 continue
             eligible_slots = p.slots.intersection(problem.slots)
             if day.fixed_lineup:
                 eligible_slots &= {p.lineup_slot}
             own_starts = []
             for slot in eligible_slots:
-                idx = variable(cost=-points)
+                idx = variable(cost=-points if win_target is None else -.00001 * points)
                 starters[d, p.id, slot] = idx
                 own_starts.append((idx, 1))
             constraint([*own_starts, (membership[key], -1)], upper=0)
@@ -115,6 +123,25 @@ def optimize(problem, budget=None, *, first_day="optional", allow_waivers=False,
         constraint([(idx, 1) for idx in adds.values()], upper=budget)
     if first_day == "now":
         constraint([(adds[0, p.id], 1) for p in players], lower=1)
+    if win_target is not None:
+        unknown = set()
+        for scenario, threshold in enumerate(win_target.required):
+            terms = []
+            lower_bound = 0.
+            for (day, pid, _), index in starters.items():
+                key = (days[day].date, pid)
+                scores = win_target.outcomes.get(key)
+                if scores is None:
+                    unknown.add(key)
+                    continue
+                score = float(scores[scenario])
+                terms.append((index, score))
+                lower_bound += min(0., score)
+            slack = max(float(threshold) - lower_bound, 0.)
+            win = variable(cost=-1.)
+            constraint([*terms, (win, -slack)], lower=threshold - slack)
+        if unknown:
+            raise ValueError(f"{len(unknown)} projected starts are missing scenario scores")
 
     row_ix, col_ix, values = [], [], []
     for row_index, (terms, _, _) in enumerate(rows):
@@ -134,7 +161,7 @@ def optimize(problem, budget=None, *, first_day="optional", allow_waivers=False,
     chosen = np.rint(solution.x)
     totals = matrix @ chosen
     if (np.max(np.abs(chosen - solution.x)) > 1e-5 or np.any(chosen < lo)
-            or np.any(chosen > hi) or np.any(totals < lower) or np.any(totals > upper)):
+            or np.any(chosen > hi) or np.any(totals < lower - 1e-6) or np.any(totals > upper + 1e-6)):
         return None
     plan = []
     for d, day in enumerate(days):

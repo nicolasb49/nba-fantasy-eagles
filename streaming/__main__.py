@@ -33,7 +33,7 @@ def read_inputs(args, today):
         if not pool:
             raise ValueError("Sync league player metadata with python -m foundation league")
         games = [{**dict(row), "tipoff": as_datetime(row["tipoff"])} for row in db.execute("""
-            SELECT game_id, tipoff, status, home_id, away_id FROM games
+            SELECT game_id, tipoff, status, final, home_id, away_id, home, away FROM games
             WHERE season=? AND listed AND status NOT IN ('STATUS_CANCELED', 'STATUS_POSTPONED')
               AND julianday(tipoff)>=julianday(?) - 1
               AND julianday(tipoff)<julianday(?) + 16
@@ -73,6 +73,19 @@ def generate(args):
     }
 
 
+def write_report(report, path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
+        tmp = Path(stream.name)
+        try:
+            json.dump(report, stream, indent=2, allow_nan=False)
+            stream.write("\n")
+            stream.close()
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, default=Path("data/fantasy.sqlite"))
@@ -84,16 +97,7 @@ def main():
     args = parser.parse_args()
     try:
         report = generate(args)
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        with NamedTemporaryFile(mode="w", dir=args.out.parent, delete=False) as stream:
-            tmp = Path(stream.name)
-            try:
-                json.dump(report, stream, indent=2, allow_nan=False)
-                stream.write("\n")
-                stream.close()
-                tmp.replace(args.out)
-            finally:
-                tmp.unlink(missing_ok=True)
+        write_report(report, args.out)
     except (ValueError, KeyError, TypeError, OSError, sqlite3.Error) as exc:
         parser.error(str(exc))
     budget = report["acquisitions"]

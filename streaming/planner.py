@@ -41,10 +41,9 @@ def matchup_days(matchup, games, now, roster_settings):
     return tuple(days)
 
 
-def _events_by_player(events, days, now, games, teams):
+def projected_games(events, days, now, games, teams):
     calendar = {game["game_id"]: game for game in games}
     valid_days = {day.date for day in days}
-    points, play = {}, {}
     for event in events:
         pid = int(event["player_id"])
         game = calendar.get(int(event["game_id"]))
@@ -54,7 +53,12 @@ def _events_by_player(events, days, now, games, teams):
                 or teams.get(pid) != int(event["nba_team_id"])
                 or int(event["nba_team_id"]) not in (game["home_id"], game["away_id"])):
             continue
-        day = tipoff.date()
+        yield pid, tipoff.date(), game, event
+
+
+def _events_by_player(events, days, now, games, teams):
+    points, play = {}, {}
+    for pid, day, _, event in projected_games(events, days, now, games, teams):
         projected = points.setdefault(pid, {})
         projected[day] = projected.get(day, 0.) + float(event["points"])
         play.setdefault(pid, {})[day] = float(event["play_probability"])
@@ -158,7 +162,7 @@ def build_problem(matchup, pool, forecasts, events, games, now):
     return Problem(tuple([*initial, *selected.values()]), days, slots, roster_limit, caps), len(candidates)
 
 
-def _public_plan(label, result, baseline):
+def public_plan(label, result, baseline):
     if result is None:
         return None
     daily = []
@@ -197,7 +201,7 @@ def _public_plan(label, result, baseline):
             "points": round(day["points"], 2),
             "hold_points": round(hold["points"], 2),
             "incremental_points": round(day["points"] - hold["points"], 2),
-            "lineup": [{"player": p.name, "slot": SLOT_NAMES[slot],
+            "lineup": [{"player": p.name, "player_id": p.id, "slot": SLOT_NAMES[slot],
                         "points": round(p.points[date], 2),
                         "play_probability": p.play.get(date)}
                        for p, slot in day["lineup"]],
@@ -237,7 +241,7 @@ def build_report(matchup, problem, eligible_count):
             if conditional and any(p.status == "WAIVERS" for d in conditional["days"] for p in d["adds"]):
                 choices["waivers"] = conditional
                 labels["waivers"] = "Conditional waiver upside"
-    plans = {key: _public_plan(labels[key], plan, hold) for key, plan in choices.items()}
+    plans = {key: public_plan(labels[key], plan, hold) for key, plan in choices.items()}
     best = plans["optimizer"]
     first_move = next((row["date"] for row in best["days"] if row["actions"]), None)
     if first_move is None:

@@ -116,4 +116,6 @@ Turn current forecasts into roster-specific, advisory Add/Drop/Hold/Watchlist su
 
 Plan multiple scoring days against ESPN's current signing budget with `python3 -m streaming` or the dashboard's **Streaming** tab. [Multi-day streaming planner](RECOMMENDATIONS.md#multi-day-streaming-planner)
 
+Compare strategies by simulated win chance and preview the next opponent with `python3 -m matchup` or the **Matchup** tab. [Matchup intelligence](RECOMMENDATIONS.md#matchup-intelligence)
+
 Run the integrated local dashboard for roster forecasts, ranked recommendations, emerging players, historical player trends, and model evaluation. Follow the [dashboard setup guide](APP.md); install its dependencies with `python3 -m pip install -r requirements-app.txt`, then launch with `streamlit run app.py --server.address 127.0.0.1`.
