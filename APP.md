@@ -49,11 +49,14 @@ For a non-default data directory, set `FANTASY_DATA_DIR=/absolute/path` before s
 - **Streaming** shows live acquisitions remaining, daily Add/Drop pairs, projected starters and the gain from acting today, waiting or keeping the roster.
 - **Matchup** shows the current score, simulated odds by streaming strategy, opponent schedule gaps and a preview of the next opponent.
 - **Trades** shows league-wide player valuations, buy-low and sell-high signals and an interactive two-sided analyzer with roster cuts and replacement scenarios.
+- **Season strategy** shows individual rest-of-season forecasts, the verified ESPN playoff calendar, schedule grades, projected positional depth and hold, acquisition and trade targets.
 - **Emerging players** ranks available players by forecast horizon and opportunity type. The injury watch shows source reports, observed absences and returns.
 - **Player analysis** shows estimated availability and minutes, teammate drivers, projection intervals, recent role changes and the league-scored game log.
 - **Backtest & trends** reports historical forecast error, interval coverage, role-signal persistence, the box-score rotation replay and pregame injury report coverage.
 
 The roster's summed forecast is a player-total reference, not a lineup-optimized matchup projection. Individual prediction intervals are not calibrated intervals for the difference between an add/drop pair. The historical evaluation cannot replay transactions because earlier fantasy pool, roster, and acquisition snapshots were not collected. See [FORECASTS.md](FORECASTS.md) and [RECOMMENDATIONS.md](RECOMMENDATIONS.md) for modeling and decision limitations.
+
+**Refresh season strategy** rebuilds the season model and its linked trade, recommendation and streaming reports. The Streaming tab compares the seasonal value of the roster left after each move sequence.
 
 ## Tests
 

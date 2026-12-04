@@ -65,7 +65,7 @@ class History:
     def __init__(self, path, season, rules):
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
             games = pd.read_sql_query("""
-                SELECT game_id, season, tipoff, status, final, box_fetched_at, home_id, away_id
+                SELECT game_id, season, tipoff, status, final, box_fetched_at, home_id, away_id, home, away
                 FROM games WHERE listed AND season IN (?, ?) ORDER BY tipoff, game_id
             """, db, params=(season - 1, season))
             players = pd.read_sql_query("""
@@ -117,7 +117,14 @@ class History:
         last_origin = last - timedelta(days=LONG - 1)
         origins = [last_origin - timedelta(weeks=i) for i in range(8)][::-1]
         rows = []
+        season_errors = []
+        ending_errors = []
         season_records = self.players[self.players.season.eq(season)]
+        ending_start = last - timedelta(days=27)
+        ending = season_records[season_records.day.ge(ending_start)]
+        ending_realized = ending.groupby(["player_id", "team_id"]).points.sum().to_dict()
+        ending_games = completed[completed.day.ge(ending_start)]
+        ending_counts = pd.concat([ending_games.home_id, ending_games.away_id]).value_counts()
         for origin in origins:
             prior = season_records[season_records.day.lt(origin)].drop_duplicates("player_id", keep="last")
             actual = season_records[season_records.day.ge(origin)
@@ -125,6 +132,10 @@ class History:
             realized = actual.groupby(["player_id", "team_id"]).points.sum().to_dict()
             calendars = completed[completed.day.ge(origin) & completed.day.lt(origin + timedelta(days=LONG))]
             games_n = pd.concat([calendars.home_id, calendars.away_id]).value_counts()
+            remaining = season_records[season_records.day.ge(origin)]
+            rest_realized = remaining.groupby(["player_id", "team_id"]).points.sum().to_dict()
+            rest_games = completed[completed.day.ge(origin)]
+            rest_counts = pd.concat([rest_games.home_id, rest_games.away_id]).value_counts()
             for row in prior.itertuples():
                 if origin < first + timedelta(days=30) or (origin - row.day).days > 28:
                     continue
@@ -132,16 +143,31 @@ class History:
                 count = games_n.get(row.team_id, 0)
                 if context is None or context.games < 12 or not count:
                     continue
-                target = realized.get((row.player_id, row.team_id), 0.)
+                key = (row.player_id, row.team_id)
+                target = realized.get(key, 0.)
                 rows.append((form_signal(context, "ACTIVE"), abs(target - context.rate * count),
                              abs(target - context.recent * count),
                              target / count - context.recent))
+                rest = rest_realized.get(key, 0.)
+                n_rest = rest_counts.get(row.team_id, 0)
+                season_errors.append((abs(rest - context.rate * n_rest),
+                                      abs(rest - context.recent * n_rest)))
+                finish = ending_realized.get(key, 0.)
+                n_finish = ending_counts.get(row.team_id, 0)
+                ending_errors.append((abs(finish - context.rate * n_finish),
+                                      abs(finish - context.recent * n_finish)))
         data = pd.DataFrame(rows, columns=["signal", "model_error", "recent_error", "future_delta"])
         if data.empty:
             return {"rows": 0}
         return {
             "rows": len(data), "weekly_origins": len(origins),
             "model_mae": float(data.model_error.mean()), "recent_mae": float(data.recent_error.mean()),
+            "rest_of_season": {"rows": len(season_errors),
+                               "model_mae": float(np.mean(season_errors, axis=0)[0]),
+                               "recent_mae": float(np.mean(season_errors, axis=0)[1])},
+            "final_28_days": {"rows": len(ending_errors),
+                             "model_mae": float(np.mean(ending_errors, axis=0)[0]),
+                             "recent_mae": float(np.mean(ending_errors, axis=0)[1])},
             "signals": {signal: {"rows": len(group),
                                   "future_above_recent": float(group.future_delta.gt(0.).mean()),
                                   "mean_delta_per_game": float(group.future_delta.mean())}
@@ -149,13 +175,18 @@ class History:
         }
 
 
-def player_projection(row, history, today, earliest, daily):
+def player_projection(row, history, today, earliest, daily, now=None, calendar=None):
     team, pid = row["nba_team_id"], row["player_id"]
     status = row.get("injury_status")
     severity = SEVERITY.get(status_key(status), 1.)
     form = history.form(pid, team, history.season, today)
-    short, long = {}, {}
-    short_games = long_games = 0
+    short, long, season = {}, {}, {}
+    short_games = long_games = season_games = fantasy_games = 0
+    calendar = calendar or {}
+    fantasy_end = calendar.get("fantasy_end", (today + timedelta(days=LONG - 1)).isoformat())
+    rounds = calendar.get("rounds", ())
+    playoff_games = {round_["name"]: 0 for round_ in rounds}
+    now = earliest if now is None else now
     activation = None
     on_ir = row["lineup_slot"] == 13
     schedule = history.future.get((history.season, team))
@@ -164,13 +195,15 @@ def player_projection(row, history, today, earliest, daily):
     if schedule is not None:
         for game in schedule.itertuples():
             offset = (game.day - today).days
-            if (not 0 <= offset < LONG or pd.Timestamp(game.tipoff) <= earliest):
+            tipoff = pd.Timestamp(game.tipoff)
+            if offset < 0 or tipoff <= now or (not calendar and offset >= LONG):
                 continue
             key = game.day.isoformat()
+            trade_eligible = tipoff > earliest and key <= fantasy_end
             projected = daily.get((pid, game.game_id))
             points, play = projected if projected else (None, None)
             if offset < SHORT:
-                short_games += 1
+                short_games += int(trade_eligible)
                 if points is None and form is not None:
                     play = min(severity, form.participation)
                     points = play * form.mean
@@ -178,7 +211,7 @@ def player_projection(row, history, today, earliest, daily):
                     activation = key
                 if on_ir and activation is None:
                     points = 0. if points is not None else None
-                if points is not None:
+                if points is not None and trade_eligible:
                     short[key] = short.get(key, 0.) + float(points)
             elif form is not None:
                 # The longer horizon does not assume a return date for currently out players.
@@ -188,9 +221,21 @@ def player_projection(row, history, today, earliest, daily):
                     activation = key
                 if on_ir and activation is None:
                     points = 0.
-            long_games += 1
+            long_games += int(trade_eligible and offset < LONG)
+            season_games += 1
+            fantasy_games += int(key <= fantasy_end)
+            for round_ in rounds:
+                if round_["start"] <= key <= round_["end"]:
+                    playoff_games[round_["name"]] += 1
             if points is not None:
-                long[key] = long.get(key, 0.) + float(points)
+                season[key] = season.get(key, 0.) + float(points)
+                if trade_eligible and offset < LONG:
+                    long[key] = long.get(key, 0.) + float(points)
+    playoff = {round_["name"]: round(sum(value for day, value in season.items()
+                                         if round_["start"] <= day <= round_["end"]), 2)
+               for round_ in rounds} if form else {}
+    fantasy_points = round(sum(value for day, value in season.items() if day <= fantasy_end), 2)
+    season_points = round(sum(season.values()), 2) if form and season else None
     return {
         **row, "short": short, "long": long, "short_games": short_games, "long_games": long_games,
         "forecast_quality": "Established" if form and form.appeared >= 9 else (
@@ -201,6 +246,13 @@ def player_projection(row, history, today, earliest, daily):
                               if form and severity < 1. and form.usual_minutes >= 17
                               else form.rate if form else None),
         "activation_date": activation,
+        "season": season, "season_games": season_games, "fantasy_games": fantasy_games,
+        "season_points": season_points,
+        "fantasy_points": fantasy_points if season_points is not None else None,
+        "playoff_points": round(sum(playoff.values()), 2) if playoff else None,
+        "round_points": playoff, "round_games": playoff_games,
+        "season_stress": round(season_points * (1 - risk * .70), 2) if season_points is not None else None,
+        "season_upside": round(season_points * (1 + risk * .55), 2) if season_points is not None else None,
         "signal": form_signal(form, status),
     }
 
@@ -228,4 +280,11 @@ def replacement_values(players):
             player[f"{period}_points"] = round(sum(model.values()), 2) if model else None
             player[f"{period}_above_replacement"] = (
                 round(sum(model.values()) - level * player[f"{period}_games"], 2) if model else None)
+        for period in ("season", "fantasy"):
+            total = player.get(f"{period}_points")
+            player[f"{period}_above_replacement"] = (
+                round(total - level * player[f"{period}_games"], 2) if total is not None else None)
+        player["playoff_above_replacement"] = (round(
+            player["playoff_points"] - level * sum(player["round_games"].values()), 2)
+            if player.get("playoff_points") is not None else None)
     return overall, roles

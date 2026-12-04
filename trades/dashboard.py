@@ -22,11 +22,16 @@ def _side(result, players):
     sent, received = result["asset_value_sent"], result["asset_value_received"]
     if sent is not None and received is not None:
         st.caption(f"Trade value index · {sent:.0f} sent / {received:.0f} received")
+    horizons = [("short", "14 days"), ("long", "56 days")]
+    if "season" in result["gain"]:
+        horizons.append(("season", "Fantasy season remaining"))
+    if result["after"].get("rounds"):
+        horizons.append(("playoffs", "Fantasy playoffs"))
     st.dataframe(pd.DataFrame([{
-        "Horizon": f"{horizon} days", "Before": result["before"][period], "After": result["after"][period],
+        "Horizon": horizon, "Before": result["before"][period], "After": result["after"][period],
         "Gain": result["gain"][period], "Gain with pickups": result["gain_with_pickups"][period],
         "Stress gain": result["stress_gain"][period], "Upside gain": result["upside_gain"][period],
-    } for period, horizon in (("short", 14), ("long", 56))]), hide_index=True, width="stretch")
+    } for period, horizon in horizons]), hide_index=True, width="stretch")
     st.caption(f"Projected starts over 56 days {result['before']['long_starts']} → "
                f"{result['after']['long_starts']}")
     before, after = result["before"]["open_slots"], result["after"]["open_slots"]
@@ -77,6 +82,9 @@ def _valuation_table(analyzer, own_id):
             "Player": p["name"], "Owner": team.get("name", p["status"]),
             "Eligible positions": ", ".join(POSITIONS[s] for s in p["slots"] if s in POSITIONS),
             "14d points": p["short_points"], "56d points": p["long_points"],
+            "NBA season remaining": p.get("season_points"),
+            "Fantasy season remaining": p.get("fantasy_points"),
+            "Playoff points": p.get("playoff_points"), "Playoff schedule": p.get("playoff_schedule_grade"),
             "14d above replacement": p["short_above_replacement"],
             "56d above replacement": p["long_above_replacement"],
             "Trade value index": p["trade_value"],
@@ -153,6 +161,8 @@ def show_trades(report, stale, refresh):
             "Your 14d gain": ours["gain"]["short"], "Your 56d gain": ours["gain"]["long"],
             "Their 14d gain": theirs["gain"]["short"], "Their 56d gain": theirs["gain"]["long"],
             "Their 56d gain with pickups": theirs["gain_with_pickups"]["long"],
+            "Your season gain": ours["gain"].get("season"), "Your playoff gain": ours["gain"].get("playoffs"),
+            "Their season gain": theirs["gain"].get("season"), "Their playoff gain": theirs["gain"].get("playoffs"),
             "Fit": result["fit"],
         })
     st.caption(f"Evaluated {report['packages_evaluated']:,} roster-feasible packages. "

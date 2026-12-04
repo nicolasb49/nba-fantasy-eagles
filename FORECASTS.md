@@ -84,3 +84,9 @@ For supported rises, 76.6% of 299 seven-day observations and 77.1% of 314 fourte
 The adjustment moved 877 of 2,872 seven-day forecasts and 960 of 2,894 fourteen-day forecasts by more than 0.01 points. At 14 days, temporary vacancies and return pressure had higher fantasy-point error after adjustment, even though aggregate MAE improved.
 
 In the early-signal slice, 30 of 44 temporary vacancies (68%) and 15 of 25 sustainable breakout candidates (60%) improved on their recent fantasy scoring rate within seven days. In the full 14-day sample, the elevated role persisted into week two in 39 of 79 sustainable candidates (49%) and 68 of 146 temporary vacancies with sufficient history (47%). The small separation and the six shared weekly origins support using the breakout tag as a watchlist signal. The archive had no completed games with eligible pregame injury reports, so status-based probabilities and injury-specific performance penalties remain unvalidated.
+
+## Rest-of-season forecast
+
+The season model uses the daily injury-adjusted forecast for the next 14 NBA scoring days and the league's steady scoring and participation estimate for subsequent games. It sums published games through the end of the NBA regular season and separately through the verified fantasy scoring deadline. Missing games are excluded until ESPN publishes them. Each player keeps their current NBA team in the projection. Long-term production, injury recovery, role changes, trades and late-season rest remain uncertain, so the dashboard shows a base projection and stress and upside cases.
+
+Generate the season projections with `python -m trades` after refreshing league data and `python -m forecast`. This writes them to the player valuation report and updates the season strategy tab, trade comparisons and season-aware roster analysis. [Season and playoff strategy](RECOMMENDATIONS.md#rest-of-season-and-playoff-strategy)

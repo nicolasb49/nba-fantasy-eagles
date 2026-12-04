@@ -7,6 +7,9 @@ from pathlib import Path
 import sqlite3
 
 from foundation.http import FANTASY, SourceError, fantasy_cookie, fetch
+from season_strategy.calendar import resolve_calendar
+from season_strategy.roster import build_strategy
+from season_strategy.schedule import analyze_schedule
 from streaming.__main__ import read_inputs, write_report
 from streaming.espn import NBA_TIME
 from streaming.planner import SLOT_NAMES
@@ -107,7 +110,8 @@ def _confirmed_reports(forecasts):
 def generate(args):
     started = datetime.now(NBA_TIME)
     endpoint = f"{FANTASY}/seasons/{args.season}/segments/0/leagues/{args.league_id}"
-    document = fetch(endpoint + "?view=mSettings&view=mRoster&view=mTeam&view=mStatus", fantasy_cookie())
+    headers = fantasy_cookie()
+    document = fetch(endpoint + "?view=mSettings&view=mRoster&view=mTeam&view=mStatus", headers)
     now = datetime.now(NBA_TIME)
     if now.date() != started.date():
         raise SourceError("The scoring day changed while fetching ESPN trade inputs")
@@ -119,6 +123,8 @@ def generate(args):
     rules = _rules(settings, now)
     teams, players = roster_data(args.db, snapshot["id"], document, pool)
     history = History(args.db, args.season, settings["scoringSettings"])
+    calendar = resolve_calendar(document, now, headers)
+    schedule = analyze_schedule(history, calendar, now.date(), now)
     by_game = history.games.set_index("game_id")
     daily = {(int(row["player_id"]), int(row["game_id"])):
              (float(row["points"]), float(row["play_probability"]))
@@ -132,15 +138,21 @@ def generate(args):
             if SEVERITY[status_key(statuses[pid])] < p:
                 row["injury_status"] = statuses[pid]
     earliest = datetime.fromisoformat(rules["earliest_effective"])
-    players = {pid: player_projection(row, history, now.date(), earliest, daily)
+    players = {pid: player_projection(row, history, now.date(), earliest, daily, now, calendar)
                for pid, row in players.items()}
+    grades = {t["team_id"]: t["grade"] for t in schedule["teams"]}
+    for player in players.values():
+        player["playoff_schedule_grade"] = grades.get(player["nba_team_id"], "Unavailable")
     overall, replacements = replacement_values(players)
+    days = (datetime.fromisoformat(calendar["fantasy_end"]).date() - now.date()).days + 1
     report = {
         "generated_at": now.isoformat(), "forecast_at": forecast_at, "league_snapshot_id": snapshot["id"],
         "league_id": args.league_id, "own_team_id": args.team_id,
         "rules": rules, "teams": teams, "players": players,
-        "window": {"dates": [(now.date() + timedelta(days=i)).isoformat() for i in range(LONG)],
-                   "short_days": SHORT, "long_days": LONG},
+        "window": {"dates": [(now.date() + timedelta(days=i)).isoformat() for i in range(days)],
+                   "short_days": SHORT, "long_days": LONG, "fantasy_end": calendar["fantasy_end"],
+                   "rounds": calendar["rounds"], "slate_days": list(schedule["slates"])},
+        "calendar": calendar, "schedule": schedule,
         "replacement": {"overall": overall, "by_position": replacements},
         "trades_executed": False,
     }
@@ -149,6 +161,7 @@ def generate(args):
     report["suggestions"], report["packages_evaluated"] = analyzer.suggest(args.team_id)
     report["roster_valuations"] = {tid: analyzer.lineup(analyzer.active(tid), analyzer.reserve(tid))
                                   for tid in teams}
+    report["season_strategy"] = build_strategy(report, analyzer)
     report["evaluation"] = history.backtest()
     return report
 

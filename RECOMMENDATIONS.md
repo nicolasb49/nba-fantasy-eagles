@@ -122,3 +122,26 @@ Suggestions shortlist balanced 1-for-1, 2-for-1, 1-for-2 and 2-for-2 deals by ea
 The box-score replay used 3,614 player-windows from eight weekly origins in the completed 2025/26 season. The 56-day model had a mean absolute error of **104.47 points** per player-window given the realized schedule, compared with **122.52** using the last five team games. In the same replay, **65.8% of 114 buy-low signals** beat the recent scoring rate, and **92.8% of 153 sell-high signals** failed to beat it. These overlapping windows evaluate form and scoring projections. The local archive has insufficient historical offers, rosters and injury observations to replay trades or calibrate acceptance.
 
 On December 4, 2026, the live run had projections for 481 players, including 149 of 153 rostered players. It evaluated 279 legal packages and surfaced 10 offers across one-for-one, two-for-one and two-for-two trades. One sample swap improved usable points on both sides without a roster cut. The team receiving Onyeka Okongwu projected gains of 6.7 and 14.8 points over 14 and 56 days. The team receiving Cam Spencer projected gains of 16.1 and 56.6 points over those windows.
+
+## Rest-of-season and playoff strategy
+
+Open **Season strategy** for the ESPN playoff calendar, projected team and player points, positional depth, priority holds, free-agent targets and trade options. **Refresh season strategy** refreshes the schedule and projections and rebuilds the linked reports. To run locally, sync ESPN and NBA data, run `python -m forecast` and then `python -m trades` before rebuilding recommendations and streaming plans.
+
+### Calendar and schedule fit
+
+The planner reads the private league's matchup settings and last scoring day and checks the end of the regular season against ESPN's scoring-period roster view. When the playoff bracket is unseeded, it uses the configured round groupings only after reconciling them with the verified boundary and final scoring date. Playoff projections assume your team qualifies. [ESPN playoff scheduling](https://support.espn.com/hc/en-us/articles/4669389751956-Editing-Your-League-s-Playoff-Schedule)
+
+The December 4 run verified **March 8–21, 2027** for the semifinal and **March 22–April 4** for the championship. The NBA schedule extends through **April 11**, so games after April 4 count toward NBA projections alone. The schedule table tracks published games, light slates of six NBA games or fewer, and back-to-backs. Grades compare playoff games plus half a point per light-slate game. Scores strictly above the 75th percentile are favorable and scores below the 25th percentile are unfavorable. Playoff dates and game counts update with ESPN schedule changes.
+
+### Roster and trade decisions
+
+- **Holds** use the loss in usable lineup points if a player were removed. A matching season report protects these players from short-horizon Add/Drop suggestions. The model respects ESPN lineup slots, active roster and positional limits, and possible later IR activations. Positional depth shows eligible active players and unfilled scoring slots on actual playoff slate days.
+- **Free-agent targets** compare one legal swap or addition at a time against the current roster. The search protects the priority holds and uses the next 14 days, remaining season and each playoff round to expose timing tradeoffs. The live acquisition budget and roster lock still apply when making a move.
+- **Trades** retain the 14-day and 56-day columns and add the fantasy season and playoff deltas for both sides. Ranking considers 56-day fit, season production scaled to the length of the remaining calendar, and half the playoff gain. The analyzer continues to price required cuts and conditional free-agent replacements.
+- **Streaming** displays each plan's terminal-roster value after the current matchup. The season-balanced option compares matchup points, 60% of a typical remaining week’s regular-season gain and 75% of the average remaining playoff round gain. Conditional waiver alternatives appear separately. This weights playoff performance as a planning priority. A playoff berth is uncertain, and the original matchup-points ranking remains available.
+
+### Evaluation on December 4, 2026
+
+Over 3,614 player-windows from eight chronological origins in the completed 2025/26 NBA season, rest-of-season MAE was **163.24 points** versus **193.57** for a last-five-games baseline. On the last 28 NBA calendar days it was **79.47** versus **89.17**. These replays use realized game counts and historical box scores. The windows overlap, and the final NBA window evaluates scoring through season end rather than the previous fantasy league's playoff results.
+
+The live report used 901 published upcoming NBA games. Phoenix and Dallas each had 16 games in the fantasy playoffs. The current roster projected 3,733.7 usable playoff points if it qualifies, with more empty flex and utility slots than primary-position slots. The strategy compared 192 feasible acquisition and release combinations.

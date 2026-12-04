@@ -15,6 +15,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from dashboard import combine_forecasts, league_rosters, player_history
+from season_strategy.dashboard import show_season
 from trades.dashboard import show_trades
 
 ROOT = Path(__file__).resolve().parent
@@ -147,17 +148,20 @@ def _forecast_refresh_commands():
 
 
 def _report_command(label, module, output):
-    return label, [sys.executable, "-m", module, "--db", str(DB_PATH),
-                   "--forecasts", str(FORECAST_DIR), "--out", str(output)]
+    command = [sys.executable, "-m", module, "--db", str(DB_PATH),
+               "--forecasts", str(FORECAST_DIR), "--out", str(output)]
+    if module in ("recommendations", "streaming"):
+        command.extend(["--valuations", str(TRADES_PATH)])
+    return label, command
 
 
 def _refresh_all():
     commands = [
         *_forecast_refresh_commands(),
+        _report_command("Value players and optimize season rosters and trade packages", "trades", TRADES_PATH),
         _report_command("Build advisory roster recommendations", "recommendations", RECOMMENDATION_PATH),
         _report_command("Read live ESPN acquisition capacity and optimize streaming", "streaming", STREAMING_PATH),
         _report_command("Simulate current and upcoming ESPN matchups", "matchup", MATCHUP_PATH),
-        _report_command("Value players and evaluate trade packages", "trades", TRADES_PATH),
     ]
     if _run_commands(commands, "Refreshing data and predictions"):
         st.cache_data.clear()
@@ -282,7 +286,14 @@ def _streaming(data):
         "Strategy": plan["label"], "Adds": plan["acquisitions"],
         "Projected lineup points": plan["points"], "Gain vs hold": plan["incremental_points"],
         "First move": next((row["date"] for row in plan["days"] if row["actions"]), "Hold"),
+        **({"Later season gain": plan["future_roster"]["season_gain"],
+            "Later playoff gain": plan["future_roster"]["playoff_gain"]}
+           if "future_roster" in plan else {}),
     } for plan in available.values()])
+    if report.get("season_balanced_strategy"):
+        balanced = plans[report["season_balanced_strategy"]]
+        st.caption(f"Season-balanced option · {balanced['label']}. "
+                   "The comparison uses each plan's terminal roster after this matchup.")
     st.dataframe(summary, hide_index=True, width="stretch")
     strategy = available[st.selectbox("Daily plan for", list(available), key="streaming_strategy")]
     st.caption("Scoring dates use NBA Eastern time. Action deadlines use your local time.")
@@ -509,8 +520,8 @@ with st.sidebar:
     if recommendation_stale:
         st.warning("Recommendations do not match today's date or latest roster snapshot.")
 
-roster_tab, league_tab, moves_tab, streaming_tab, matchup_tab, trades_tab, emerging_tab, player_tab, backtest_tab = st.tabs([
-    "Roster overview", "League teams", "Add / Drop", "Streaming", "Matchup", "Trades", "Emerging players",
+roster_tab, league_tab, moves_tab, streaming_tab, matchup_tab, trades_tab, season_tab, emerging_tab, player_tab, backtest_tab = st.tabs([
+    "Roster overview", "League teams", "Add / Drop", "Streaming", "Matchup", "Trades", "Season strategy", "Emerging players",
     "Player analysis", "Backtest & trends"])
 
 with roster_tab:
@@ -561,6 +572,9 @@ with moves_tab:
                    f"{best['expected_gain_7d']:+.1f} pts/7d, "
                    f"{best['expected_gain_14d']:+.1f} pts/14d.")
         st.write(best["reason"])
+        if "season_gain" in best:
+            st.caption(f"Projected season lineup impact {best['season_gain']:+.1f} pts "
+                       f"· playoffs {best['playoff_gain']:+.1f} pts.")
         if best.get("opportunity"):
             st.caption(best["opportunity"].capitalize())
         st.caption(f"14-day trend: {best.get('forecast_trend', 'not available')} | "
@@ -578,6 +592,8 @@ with moves_tab:
             "Rank": item["rank"], "Add": item["player"], "Availability": item["availability"],
             "Drop": item["replaces"], "Type": item["type"],
             "Gain - 7d": item["expected_gain_7d"], "Gain - 14d": item["expected_gain_14d"],
+            **({"Season gain": item["season_gain"], "Playoff gain": item["playoff_gain"]}
+               if "season_gain" in item else {}),
             "Games - 7d (add/drop)": f"{item['candidate_games_7d']}/{item['drop_games_7d']}",
             "Games - 14d (add/drop)": f"{item['candidate_games_14d']}/{item['drop_games_14d']}",
             "Eligible fit": ", ".join(item["replacement_positions"]),
@@ -607,6 +623,17 @@ with moves_tab:
         else:
             st.caption("No watchlist players in the latest report.")
     st.caption(report.get("valuation_method", ""))
+    season_context = report.get("season_strategy")
+    if season_context:
+        with st.expander("Season roster context"):
+            if season_context["holds"]:
+                st.write("Priority holds · " + ", ".join(row["player"] for row in season_context["holds"]))
+            if season_context["acquisition_targets"]:
+                st.dataframe(pd.DataFrame([{
+                    "Acquire": row["player"], "Release": row["replaces"],
+                    "14-day gain": row["gain"]["short"], "Season gain": row["gain"]["season"],
+                    "Playoff gain": row["gain"]["playoffs"],
+                } for row in season_context["acquisition_targets"][:5]]), hide_index=True, width="stretch")
     backtest_limit = report.get("historical_backtest", {}).get("limitation")
     if backtest_limit:
         st.caption(backtest_limit)
@@ -619,6 +646,9 @@ with matchup_tab:
 
 with trades_tab:
     show_trades(data["trades"], data["trades_stale"], _refresh_trades)
+
+with season_tab:
+    show_season(data["trades"], data["trades_stale"], _refresh_all)
 
 with emerging_tab:
     st.subheader("Emerging available players")

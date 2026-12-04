@@ -1,5 +1,6 @@
 """Two-sided trade fit using legal roster capacity and daily lineup matching."""
 from collections import Counter
+from bisect import bisect_left
 from itertools import combinations
 
 import numpy as np
@@ -24,11 +25,25 @@ class Analyzer:
         self.dates = report["window"]["dates"]
         self.date_index = {day: index for index, day in enumerate(self.dates)}
         self.short_days = report["window"]["short_days"]
+        self.long_days = report["window"].get("long_days", len(self.dates))
+        self.season_enabled = "fantasy_end" in report["window"]
+        self.round_windows = {
+            entry["name"]: [i for i, day in enumerate(self.dates) if entry["start"] <= day <= entry["end"]]
+            for entry in report["window"].get("rounds", ())
+        }
+        self.playoff_days = {i for indexes in self.round_windows.values() for i in indexes}
+        self.slate_days = set(report["window"].get("slate_days", self.dates))
         self.pids = tuple(self.players)
         self.index = {pid: i for i, pid in enumerate(self.pids)}
-        self.scores = np.array([[self.players[pid]["long"].get(day, 0.) for day in self.dates]
-                                for pid in self.pids], dtype=float)
+        self.scores = np.array([[
+            (self.players[pid]["long"] if i < self.long_days
+             else self.players[pid].get("season", {})).get(day, 0.)
+            for i, day in enumerate(self.dates)] for pid in self.pids], dtype=float)
         self.suffix = self.scores[:, ::-1].cumsum(axis=1)[:, ::-1]
+        self.now_scores = np.array([[self.players[pid].get("season", self.players[pid]["long"])
+                                     .get(day, 0.) for day in self.dates]
+                                    for pid in self.pids], dtype=float)
+        self.now_suffix = self.now_scores[:, ::-1].cumsum(axis=1)[:, ::-1]
         self.eligible = np.array([[slot in self.players[pid]["slots"] for pid in self.pids]
                                   for slot in self.slots], dtype=bool)
         self.free = self._candidate_pickups()
@@ -54,9 +69,9 @@ class Analyzer:
         return tuple(pid for pid in self.teams[team_id]["roster"]
                      if self.players[pid]["lineup_slot"] == 13)
 
-    def _activate(self, active, pid, day):
+    def _activate(self, active, pid, day, suffix):
         over = self._overpositions([*active, pid])
-        remaining = self.suffix[self.index[pid], day]
+        remaining = suffix[self.index[pid], day]
         if remaining <= 0.:
             return None
         cut = None
@@ -65,30 +80,33 @@ class Analyzer:
                     and (not over or self.players[p]["default_position"] in over)]
             if not cuts:
                 return None
-            cut = min(cuts, key=lambda p: (self.suffix[self.index[p], day], p))
-            if remaining <= self.suffix[self.index[cut], day]:
+            cut = min(cuts, key=lambda p: (suffix[self.index[p], day], p))
+            if remaining <= suffix[self.index[cut], day]:
                 return None
             active.remove(cut)
         active.append(pid)
         return {"player_id": pid, "date": self.dates[day], "cut": cut}
 
-    def lineup(self, active, ir=(), factors=None):
+    def lineup(self, active, ir=(), factors=None, *, use_current=False, from_date=None):
         ordered = tuple(sorted(active))
         adjustments = tuple(sorted(factors.items())) if factors else ()
-        key = (ordered, tuple(sorted(ir)), adjustments)
+        start = bisect_left(self.dates, from_date) if from_date else 0
+        key = (ordered, tuple(sorted(ir)), adjustments, use_current, start)
         if key in self.cache:
             return self.cache[key]
         returns = {}
         for pid in ir:
             date = self.players[pid].get("activation_date")
             if date in self.date_index:
-                returns.setdefault(self.date_index[date], []).append(pid)
+                returns.setdefault(max(start, self.date_index[date]), []).append(pid)
         active = list(ordered)
         activations = []
+        scores = self.now_scores if use_current else self.scores
+        suffix = self.now_suffix if use_current else self.suffix
 
         def player_arrays():
             active_ids = [self.index[pid] for pid in active]
-            points = self.scores[active_ids].copy()
+            points = scores[active_ids].copy()
             if factors:
                 multipliers = np.array([factors.get(pid, (1., 1.)) for pid in active]).reshape(-1, 2)
                 points[:, :self.short_days] *= multipliers[:, 0, None]
@@ -99,13 +117,14 @@ class Analyzer:
         empty = np.zeros((len(self.slots), len(self.slots)))
         # Empty slots are valid. A small tie-break assigns scarce defined positions first.
         priority = np.array([(len(self.slots) - i) * 1e-8 for i in range(len(self.slots))])[:, None]
-        score_by_day = []
-        starts = []
+        score_by_day = [0.] * start
+        starts = [0] * start
         open_slots = Counter()
-        for day in range(len(self.dates)):
+        playoff_open_slots = Counter()
+        for day in range(start, len(self.dates)):
             if day in returns:
-                for pid in sorted(returns[day], key=lambda p: (-self.suffix[self.index[p], day], p)):
-                    move = self._activate(active, pid, day)
+                for pid in sorted(returns[day], key=lambda p: (-suffix[self.index[p], day], p)):
+                    move = self._activate(active, pid, day, suffix)
                     if move:
                         activations.append(move)
                 points, can_start = player_arrays()
@@ -116,14 +135,27 @@ class Analyzer:
             selected = cols < len(active)
             score_by_day.append(float(values[cols[selected]].sum()))
             starts.append(int(selected.sum()))
-            open_slots.update(self.slots[i] for i in rows[~selected])
+            if day < self.long_days:
+                open_slots.update(self.slots[i] for i in rows[~selected])
+            if day in self.playoff_days and self.dates[day] in self.slate_days:
+                playoff_open_slots.update(self.slots[i] for i in rows[~selected])
         result = {
             "short": round(sum(score_by_day[:self.short_days]), 2),
-            "long": round(sum(score_by_day), 2),
-            "short_starts": sum(starts[:self.short_days]), "long_starts": sum(starts),
+            "long": round(sum(score_by_day[:self.long_days]), 2),
+            "short_starts": sum(starts[:self.short_days]), "long_starts": sum(starts[:self.long_days]),
             "open_slots": {SLOT_NAMES[slot]: count for slot, count in sorted(open_slots.items())},
             "modeled_ir_activations": activations,
         }
+        if self.season_enabled:
+            result.update(
+                season=round(sum(score_by_day), 2), season_starts=sum(starts),
+                playoffs=round(sum(score_by_day[i] for i in self.playoff_days), 2),
+                playoff_starts=sum(starts[i] for i in self.playoff_days),
+                playoff_open_slots={SLOT_NAMES[slot]: count for slot, count in sorted(playoff_open_slots.items())},
+                rounds={name: {"points": round(sum(score_by_day[i] for i in days), 2),
+                               "starts": sum(starts[i] for i in days)}
+                        for name, days in self.round_windows.items()},
+            )
         self.cache[key] = result
         return result
 
@@ -146,7 +178,7 @@ class Analyzer:
             if not available:
                 raise TradeError(f"{self.teams[team]['name']} has no eligible cut to fit this package.")
             cut = max(available, key=lambda pid: (
-                self.lineup([p for p in active if p != pid], ir)["long"],
+                self._trade_fit_score(self.lineup([p for p in active if p != pid], ir)),
                 -(self.players[pid]["long_points"] or 0.), -pid))
             cuts.append(cut)
             active.remove(cut)
@@ -162,16 +194,21 @@ class Analyzer:
                          and not self._overpositions([*filled, pid])]
             if not available:
                 break
-            before = self.lineup(filled, ir)["long"]
-            best = max(available, key=lambda pid: self.lineup([*filled, pid], ir)["long"])
-            if self.lineup([*filled, best], ir)["long"] <= before:
+            before = self._trade_fit_score(self.lineup(filled, ir))
+            best = max(available, key=lambda pid: self._trade_fit_score(self.lineup([*filled, pid], ir)))
+            if self._trade_fit_score(self.lineup([*filled, best], ir)) <= before:
                 break
             pickups.append(best)
             filled.append(best)
         return pickups
 
     def _delta(self, after, before):
-        return {period: round(after[period] - before[period], 2) for period in ("short", "long")}
+        periods = ("short", "long", "season", "playoffs") if self.season_enabled else ("short", "long")
+        return {period: round(after[period] - before[period], 2) for period in periods}
+
+    def _trade_fit_score(self, totals):
+        return (totals["long"] + .35 * 56 / max(len(self.dates), 56) * totals.get("season", 0.)
+                + .5 * totals.get("playoffs", 0.))
 
     def _asset_value(self, ids):
         values = [self.players[pid]["trade_value"] for pid in ids]
@@ -262,13 +299,14 @@ class Analyzer:
         active = self.active(owner)
         target = self.active(receiver)
         owner_ir, target_ir = self.reserve(owner), self.reserve(receiver)
-        owner_base = self.lineup(active, owner_ir)["long"]
-        target_base = self.lineup(target, target_ir)["long"]
+        owner_base = self._trade_fit_score(self.lineup(active, owner_ir))
+        target_base = self._trade_fit_score(self.lineup(target, target_ir))
         candidates = self._eligible(owner)
-        losses = {pid: owner_base - self.lineup([p for p in active if p != pid],
-                                                [p for p in owner_ir if p != pid])["long"]
+        losses = {pid: owner_base - self._trade_fit_score(self.lineup(
+            [p for p in active if p != pid], [p for p in owner_ir if p != pid]))
                   for pid in candidates}
-        gains = {pid: self.lineup([*target, pid], target_ir)["long"] - target_base for pid in candidates}
+        gains = {pid: self._trade_fit_score(self.lineup([*target, pid], target_ir)) - target_base
+                 for pid in candidates}
         ranked = sorted(candidates, key=lambda pid: (-(gains[pid] - losses[pid]), pid))[:7]
         flagged = [pid for pid in candidates if self.players[pid]["signal"] in (
             "Buy-low candidate", "Sell-high candidate")]
@@ -307,7 +345,8 @@ class Analyzer:
                     if us < 8 or them < -15:
                         continue
                     early_cost = .4 * min(0., ours["gain"]["short"]) + .3 * min(0., theirs["gain"]["short"])
-                    scored.append((us + .5 * them + early_cost, other, sends, receives))
+                    future_score = self._trade_fit_score(ours["gain"]) + .5 * self._trade_fit_score(theirs["gain"])
+                    scored.append((future_score + early_cost, other, sends, receives))
         results = []
         seen = Counter()
         for _, other, sends, receives in sorted(scored, reverse=True):

@@ -120,4 +120,6 @@ Compare strategies by simulated win chance and preview the next opponent with `p
 
 Estimate league-specific player value and try trades in the **Trades** tab or generate a read-only report with `python3 -m trades`. [Valuation methods and trade analysis](RECOMMENDATIONS.md#trade-intelligence-and-player-valuation)
 
+Use **Season strategy** for rest-of-season forecasts, actual ESPN playoff dates, NBA schedule grades and hold, acquisition and trade targets. The same valuations power season-aware streaming comparisons. [Rest-of-season and playoff strategy](RECOMMENDATIONS.md#rest-of-season-and-playoff-strategy)
+
 Run the integrated local dashboard for roster forecasts, ranked recommendations, emerging players, historical player trends, and model evaluation. Follow the [dashboard setup guide](APP.md); install its dependencies with `python3 -m pip install -r requirements-app.txt`, then launch with `streamlit run app.py --server.address 127.0.0.1`.

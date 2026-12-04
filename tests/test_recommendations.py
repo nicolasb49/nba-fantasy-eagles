@@ -77,6 +77,15 @@ class RecommendationTests(unittest.TestCase):
         self.assertIn("transaction_level_backtest_available",
                       result["historical_backtest"])
 
+    def test_season_hold_is_protected_from_a_short_horizon_drop(self):
+        roster = [player(1, "Season core", "ROSTER", [0], 10, 20)]
+        available = [player(2, "Streamer", "FREEAGENT", [0], 40, 35)]
+        protected = [{"player_id": 1, "remaining_lineup_value": 400}]
+        report = build_recommendations(roster, available, self.settings, self.backtest,
+                                       self.snapshot, "2026-12-04", protected)
+        self.assertEqual(report["summary"]["ranked_adds"], [])
+        self.assertIn("400.0 projected usable lineup points", report["summary"]["holds"][0]["reason"])
+
     def test_short_term_stream_is_labeled_when_14_day_gain_reverses(self):
         roster = [player(1, "Roster guard", "ROSTER", [0, 11], 10, 100)]
         available = [player(2, "Streaming guard", "WAIVERS", [0, 11], 30, 80)]

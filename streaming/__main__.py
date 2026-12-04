@@ -10,6 +10,7 @@ from tempfile import NamedTemporaryFile
 
 from .espn import NBA_TIME, read_matchup
 from .planner import as_datetime, build_problem, build_report
+from season_strategy.io import matching_valuations
 
 
 def read_inputs(args, today):
@@ -63,7 +64,7 @@ def generate(args):
     if snapshot["period"] != matchup.current_day:
         raise ValueError("ESPN's scoring period changed. Refresh the league snapshot and forecasts")
     problem, eligible = build_problem(matchup, pool, forecasts, events, games, now)
-    return {
+    report = {
         "generated_at": now.isoformat(),
         "forecast_at": forecast_at,
         "league_snapshot_id": snapshot["id"],
@@ -71,6 +72,11 @@ def generate(args):
         "team_id": args.team_id,
         **build_report(matchup, problem, eligible),
     }
+    valuations = matching_valuations(getattr(args, "valuations", None), snapshot["id"], forecast_at, args.team_id)
+    if valuations is not None:
+        from season_strategy.roster import annotate_streaming
+        annotate_streaming(report, valuations)
+    return report
 
 
 def write_report(report, path):
@@ -91,6 +97,7 @@ def main():
     parser.add_argument("--db", type=Path, default=Path("data/fantasy.sqlite"))
     parser.add_argument("--forecasts", type=Path, default=Path("data/forecasts"))
     parser.add_argument("--out", type=Path, default=Path("data/streaming.json"))
+    parser.add_argument("--valuations", type=Path, default=Path("data/trades.json"))
     parser.add_argument("--season", type=int, default=2027)
     parser.add_argument("--league-id", type=int, default=1099215579)
     parser.add_argument("--team-id", type=int, default=5)

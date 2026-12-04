@@ -7,6 +7,8 @@ from pathlib import Path
 import sqlite3
 from zoneinfo import ZoneInfo
 
+from season_strategy.io import matching_valuations
+
 POSITION_NAMES = {0: "PG", 1: "SG", 2: "SF", 3: "PF", 4: "C", 5: "G", 6: "F"}
 HORIZONS = (7, 14)
 
@@ -155,8 +157,9 @@ def _make_pair(candidate, dropped):
     }
 
 
-def build_recommendations(roster, available, settings, backtest, snapshot, as_of):
+def build_recommendations(roster, available, settings, backtest, snapshot, as_of, season_holds=()):
     """Rank feasible replacement pairs and return supporting hold/watchlist decisions."""
+    protected = {row["player_id"]: row for row in season_holds}
     forecast_roster = [p for p in roster if p["forecasts"].get(14)]
     weaknesses = []
     for player in sorted(forecast_roster, key=lambda p: _number(p["forecasts"][14], "forecast"))[:5]:
@@ -170,12 +173,15 @@ def build_recommendations(roster, available, settings, backtest, snapshot, as_of
             "injury_status": player.get("injury_status"),
             "injury_report": player.get("report"),
             "sample_games": int(_number(row, "sample")),
-            "note": ("Injury-affected forecast; protect pending status/return clarity."
+            "note": ("Season priority hold despite a lower near-term projection."
+                     if player["player_id"] in protected else
+                     "Injury-affected forecast; protect pending status/return clarity."
                      if _is_injured(player) else
                      "One of the roster's lowest available 14-day projections."),
         })
 
     safe_roster = [p for p in roster if not _is_injured(p)
+                   and p["player_id"] not in protected
                    and all(p["forecasts"].get(h) for h in HORIZONS)]
     pairs_by_candidate = {}
     for candidate in available:
@@ -206,7 +212,7 @@ def build_recommendations(roster, available, settings, backtest, snapshot, as_of
         if not row:
             continue
         best = None
-        for dropped in forecast_roster:
+        for dropped in safe_roster:
             pair = _make_pair(candidate, dropped)
             if pair and (best is None or pair["_priority"] > best["_priority"]):
                 best = pair
@@ -251,7 +257,11 @@ def build_recommendations(roster, available, settings, backtest, snapshot, as_of
         if add and player["player_id"] == add["drop_player_id"]:
             continue
         row = player["forecasts"].get(14)
-        if _is_injured(player):
+        if player["player_id"] in protected:
+            later = protected[player["player_id"]]
+            reason = (f"Hold for the season: removing this player loses "
+                      f"{later['remaining_lineup_value']:.1f} projected usable lineup points.")
+        elif _is_injured(player):
             reason = "Hold: injury status can suppress the near-term projection; reassess when clarified."
             if row and row.get("next_game_play_probability") not in (None, ""):
                 reason += f" Estimated next-game play probability: {_number(row, 'next_game_play_probability'):.0%}."
@@ -393,11 +403,25 @@ def _load(args, as_of):
     roster = [p for p in players if p["status"] == "ROSTER"]
     available = [p for p in players if p["status"] in ("FREEAGENT", "WAIVERS")]
     backtest = json.loads(report_path.read_text())
-    return build_recommendations(
+    first_forecast = next((row for horizons in forecasts.values() for row in horizons.values()), {})
+    valuations = matching_valuations(getattr(args, "valuations", None), snap["id"],
+                                     first_forecast.get("forecast_at"), args.team_id)
+    forecast_plan = valuations["season_strategy"] if valuations else {}
+    report = build_recommendations(
         roster, available, json.loads(snap["settings_json"]), backtest,
         {"league_id": snap["league_id"], "team_id": snap["team_id"],
          "season": snap["season"], "period": snap["period"],
-         "observed_at": snap["observed_at"]}, as_of)
+         "observed_at": snap["observed_at"]}, as_of, forecast_plan.get("holds", ()))
+    if forecast_plan:
+        players_by_id = valuations["players"]
+        targets = [{"player": players_by_id[str(row["add"])]["name"],
+                    "replaces": players_by_id[str(row["drop"])]["name"] if row["drop"] else None,
+                    "gain": row["gain"]} for row in forecast_plan["targets"]]
+        report["season_strategy"] = {"holds": forecast_plan["holds"], "acquisition_targets": targets,
+                                     "playoff_rounds": valuations["window"]["rounds"]}
+        from season_strategy.roster import annotate_add_drop
+        annotate_add_drop(report, valuations)
+    return report
 
 
 def main():
@@ -405,6 +429,7 @@ def main():
     parser.add_argument("--db", type=Path, default=Path("data/fantasy.sqlite"))
     parser.add_argument("--forecasts", type=Path, default=Path("data/forecasts"))
     parser.add_argument("--out", type=Path, default=Path("data/recommendations.json"))
+    parser.add_argument("--valuations", type=Path, default=Path("data/trades.json"))
     parser.add_argument("--league-id", type=int, default=1099215579)
     parser.add_argument("--team-id", type=int, default=5)
     parser.add_argument("--season", type=int, default=2027)
