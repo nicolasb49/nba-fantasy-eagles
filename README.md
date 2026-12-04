@@ -118,4 +118,6 @@ Plan multiple scoring days against ESPN's current signing budget with `python3 -
 
 Compare strategies by simulated win chance and preview the next opponent with `python3 -m matchup` or the **Matchup** tab. [Matchup intelligence](RECOMMENDATIONS.md#matchup-intelligence)
 
+Estimate league-specific player value and try trades in the **Trades** tab or generate a read-only report with `python3 -m trades`. [Valuation methods and trade analysis](RECOMMENDATIONS.md#trade-intelligence-and-player-valuation)
+
 Run the integrated local dashboard for roster forecasts, ranked recommendations, emerging players, historical player trends, and model evaluation. Follow the [dashboard setup guide](APP.md); install its dependencies with `python3 -m pip install -r requirements-app.txt`, then launch with `streamlit run app.py --server.address 127.0.0.1`.

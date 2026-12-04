@@ -15,6 +15,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from dashboard import combine_forecasts, league_rosters, player_history
+from trades.dashboard import show_trades
 
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = Path(os.environ.get("FANTASY_DATA_DIR", ROOT / "data")).expanduser()
@@ -26,6 +27,7 @@ INJURY_WATCH_PATH = FORECAST_DIR / "injury_watch.csv"
 RECOMMENDATION_PATH = DATA_DIR / "recommendations.json"
 STREAMING_PATH = DATA_DIR / "streaming.json"
 MATCHUP_PATH = DATA_DIR / "matchup.json"
+TRADES_PATH = DATA_DIR / "trades.json"
 LEAGUE_ID = 1099215579
 TEAM_ID = 5
 SEASON = 2027
@@ -35,7 +37,8 @@ st.set_page_config(page_title="NBA Fantasy Eagles", layout="wide")
 
 def _signature():
     paths = (DB_PATH, DB_PATH.with_name(DB_PATH.name + "-wal"), FORECAST_PATH,
-             EVALUATION_PATH, INJURY_WATCH_PATH, RECOMMENDATION_PATH, STREAMING_PATH, MATCHUP_PATH)
+             EVALUATION_PATH, INJURY_WATCH_PATH, RECOMMENDATION_PATH, STREAMING_PATH, MATCHUP_PATH,
+             TRADES_PATH)
     mtimes = []
     for path in paths:
         try:
@@ -78,6 +81,7 @@ def _load_data(signature):
         json.loads(RECOMMENDATION_PATH.read_text()) if RECOMMENDATION_PATH.is_file() else {})
     streaming = json.loads(STREAMING_PATH.read_text()) if STREAMING_PATH.is_file() else {}
     matchup = json.loads(MATCHUP_PATH.read_text()) if MATCHUP_PATH.is_file() else {}
+    trades = json.loads(TRADES_PATH.read_text()) if TRADES_PATH.is_file() else {}
 
     def stale(report, path):
         return bool(report and (
@@ -98,6 +102,8 @@ def _load_data(signature):
         "streaming_stale": stale(streaming, STREAMING_PATH),
         "matchup": matchup,
         "matchup_stale": stale(matchup, MATCHUP_PATH),
+        "trades": trades,
+        "trades_stale": stale(trades, TRADES_PATH),
         "latest_injury_at": latest_injury[0] if latest_injury else None,
     }
 
@@ -129,28 +135,39 @@ def _run_commands(commands, title):
     return True
 
 
-def _refresh_all():
+def _forecast_refresh_commands():
     db_arg = ["--db", str(DB_PATH)]
     forecast_arg = ["--db", str(DB_PATH), "--out", str(FORECAST_DIR)]
-    recommendation_args = ["--db", str(DB_PATH), "--forecasts", str(FORECAST_DIR),
-                           "--out", str(RECOMMENDATION_PATH)]
-    streaming_args = ["--db", str(DB_PATH), "--forecasts", str(FORECAST_DIR),
-                      "--out", str(STREAMING_PATH)]
-    matchup_args = ["--db", str(DB_PATH), "--forecasts", str(FORECAST_DIR),
-                    "--out", str(MATCHUP_PATH)]
-    commands = [
+    return [
         ("Sync ESPN schedules, box scores, injuries and league", [
             sys.executable, "-m", "foundation", "all", *db_arg]),
         ("Train forecasts and evaluate held-out performance", [
             sys.executable, "-m", "forecast", *forecast_arg]),
-        ("Build advisory roster recommendations", [
-            sys.executable, "-m", "recommendations", *recommendation_args]),
-        ("Read live ESPN acquisition capacity and optimize streaming", [
-            sys.executable, "-m", "streaming", *streaming_args]),
-        ("Simulate current and upcoming ESPN matchups", [
-            sys.executable, "-m", "matchup", *matchup_args]),
+    ]
+
+
+def _report_command(label, module, output):
+    return label, [sys.executable, "-m", module, "--db", str(DB_PATH),
+                   "--forecasts", str(FORECAST_DIR), "--out", str(output)]
+
+
+def _refresh_all():
+    commands = [
+        *_forecast_refresh_commands(),
+        _report_command("Build advisory roster recommendations", "recommendations", RECOMMENDATION_PATH),
+        _report_command("Read live ESPN acquisition capacity and optimize streaming", "streaming", STREAMING_PATH),
+        _report_command("Simulate current and upcoming ESPN matchups", "matchup", MATCHUP_PATH),
+        _report_command("Value players and evaluate trade packages", "trades", TRADES_PATH),
     ]
     if _run_commands(commands, "Refreshing data and predictions"):
+        st.cache_data.clear()
+        st.rerun()
+
+
+def _refresh_trades():
+    commands = [*_forecast_refresh_commands(),
+                _report_command("Value players and evaluate trade packages", "trades", TRADES_PATH)]
+    if _run_commands(commands, "Refreshing trade analysis"):
         st.cache_data.clear()
         st.rerun()
 
@@ -492,8 +509,8 @@ with st.sidebar:
     if recommendation_stale:
         st.warning("Recommendations do not match today's date or latest roster snapshot.")
 
-roster_tab, league_tab, moves_tab, streaming_tab, matchup_tab, emerging_tab, player_tab, backtest_tab = st.tabs([
-    "Roster overview", "League teams", "Add / Drop", "Streaming", "Matchup", "Emerging players",
+roster_tab, league_tab, moves_tab, streaming_tab, matchup_tab, trades_tab, emerging_tab, player_tab, backtest_tab = st.tabs([
+    "Roster overview", "League teams", "Add / Drop", "Streaming", "Matchup", "Trades", "Emerging players",
     "Player analysis", "Backtest & trends"])
 
 with roster_tab:
@@ -599,6 +616,9 @@ with streaming_tab:
 
 with matchup_tab:
     _matchup(data)
+
+with trades_tab:
+    show_trades(data["trades"], data["trades_stale"], _refresh_trades)
 
 with emerging_tab:
     st.subheader("Emerging available players")
