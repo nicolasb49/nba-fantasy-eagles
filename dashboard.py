@@ -25,9 +25,12 @@ def combine_forecasts(players, forecasts):
     if "player_id" not in forecasts or forecasts.empty:
         return result
     horizons = {
-        7: ("7d", ("forecast", "lower80", "upper80", "games")),
+        7: ("7d", ("forecast", "lower80", "upper80", "games", "volatility15",
+                   "uncertainty_group", "interval_method", "uncertainty_half_width")),
         14: ("14d", ("forecast", "lower80", "upper80", "games", "trend",
-                     "emerging_candidate", "injury_review", "if_next_game_missed")),
+                     "emerging_candidate", "injury_review", "if_next_game_missed",
+                     "volatility15", "uncertainty_group", "interval_method",
+                     "uncertainty_half_width", "role_shift", "production_shift")),
     }
     for number, (horizon, fields) in horizons.items():
         selected = forecasts.loc[forecasts["horizon"] == number].copy()
@@ -43,13 +46,21 @@ def combine_forecasts(players, forecasts):
             "injury_review": "injury_review",
             "if_next_game_missed": "if_next_game_missed_14d",
         }
+        for field in ("volatility15", "uncertainty_group", "interval_method",
+                      "uncertainty_half_width"):
+            rename[field] = f"{field}_{horizon}"
+        if number == 14:
+            rename.update({"role_shift": "role_shift_14d",
+                           "production_shift": "production_shift_14d"})
         source_columns = ["player_id"] + [field for field in fields if field in selected]
         result = result.merge(
             selected[source_columns].rename(columns=rename),
             on="player_id", how="left", validate="one_to_one")
     for column in ("points_7d", "low_7d", "high_7d", "games_7d",
                    "points_14d", "low_14d", "high_14d", "games_14d",
-                   "if_next_game_missed_14d"):
+                   "if_next_game_missed_14d", "volatility15_7d",
+                   "uncertainty_half_width_7d", "volatility15_14d",
+                   "uncertainty_half_width_14d"):
         if column in result:
             result[column] = pd.to_numeric(result[column], errors="coerce")
     if "emerging_candidate" in result:

@@ -367,6 +367,20 @@ with tabs[3]:
                 st.metric("Expected fantasy points", _number(points),
                           f"{_number(low)} - {_number(high)} 80% interval")
                 st.caption(f"Scheduled team games: {_number(games, 0)}")
+                method = selected.get(f"interval_method_{horizon}d")
+                group = selected.get(f"uncertainty_group_{horizon}d")
+                if pd.notna(method):
+                    group_label = str(group) if pd.notna(group) else "pooled"
+                    st.caption(f"Uncertainty: {method} | {group_label}")
+        role_shift = selected.get("role_shift_14d")
+        production_shift = selected.get("production_shift_14d")
+        if pd.notna(role_shift) or pd.notna(production_shift):
+            st.caption(
+                f"Recent structural signals (14-day profile): role "
+                f"{role_shift if pd.notna(role_shift) else 'not available'}; production "
+                f"{production_shift if pd.notna(production_shift) else 'not available'}. "
+                "Signals compare the latest five "
+                "team opportunities with the preceding ten.")
         st.write(f"Eligibility: **{selected['positions']}** | "
                  f"Roster state: **{selected['status']}** | "
                  f"Injury status: **{selected.get('injury_status') or 'not reported'}**")
@@ -416,6 +430,13 @@ with tabs[4]:
                     f"{details.get('test_rows', 0):,} player-windows | "
                     f"{details.get('test_origins', 0)} held-out origins | "
                     f"80% interval coverage {_number(details.get('coverage', float('nan')) * 100)}%")
+                interval = details.get("volatility_interval_experiment", {})
+                if interval:
+                    st.caption(
+                        f"Volatility-band experiment: "
+                        f"{_number(interval.get('test_coverage', float('nan')) * 100)}% "
+                        f"coverage; {_number(interval.get('test_mean_half_width'))} point "
+                        f"mean half-width; {'applied' if interval.get('applied') else 'not applied'}")
         model_frame = pd.DataFrame([
             {"Horizon": f"{horizon} days", "Model": row["model"], "MAE": row["mae"],
              "RMSE": row["rmse"], "Conditional MAE": row["conditional_mae"]}
@@ -426,6 +447,18 @@ with tabs[4]:
                                    barmode="group", title="Held-out forecast MAE"),
                             width="stretch")
             st.dataframe(model_frame, hide_index=True, width="stretch")
+        challenger_rows = [
+            {"Horizon": f"{horizon} days", "Candidate": row["model"],
+             "Validation MAE": row["validation_mae"], "Holdout MAE": row["test_mae"],
+             "Validation delta": row["validation_delta"], "Holdout delta": row["test_delta"]}
+            for horizon, details in evaluation.items()
+            for row in details.get("model_challengers", [])
+        ]
+        if challenger_rows:
+            st.subheader("Recency and feature challengers")
+            st.caption("Deltas are versus the existing validation-selected model; negative is "
+                       "better. Challengers remain shadow-only unless they improve validation.")
+            st.dataframe(pd.DataFrame(challenger_rows), hide_index=True, width="stretch")
         trend_rows = []
         for horizon, details in evaluation.items():
             for label, stats in details.get("trend_check", {}).items():
@@ -439,6 +472,21 @@ with tabs[4]:
                                    title="Historical trend persistence"),
                             width="stretch")
             st.dataframe(trend_frame, hide_index=True, width="stretch")
+        change_rows = []
+        for horizon, details in evaluation.items():
+            for signal, groups in details.get("change_check", {}).items():
+                for label, stats in groups.items():
+                    change_rows.append({
+                        "Horizon": f"{horizon} days", "Signal": signal,
+                        "Change": label, "Sample rows": stats["rows"],
+                        "Median future change": stats["median_future_change"],
+                        "Directional persistence": stats["directional_persistence_rate"],
+                    })
+        if change_rows:
+            st.subheader("Role and production change persistence")
+            st.caption("Future per-team-game fantasy points versus the pre-origin 15-opportunity "
+                       "average; change signals use only pre-origin data.")
+            st.dataframe(pd.DataFrame(change_rows), hide_index=True, width="stretch")
         st.caption("Chronological holdout; totals use historical schedule pace where archived "
                    "pregame schedules are unavailable. This is forecast evaluation, not a "
                    "transaction-level add/drop backtest.")

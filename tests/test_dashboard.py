@@ -18,16 +18,23 @@ class DashboardDataTests(unittest.TestCase):
         forecasts = pd.DataFrame([
             {"player_id": 7, "horizon": 7, "forecast": 21, "lower80": 4,
              "upper80": 38, "games": 2, "trend": "supported rise",
-             "emerging_candidate": True, "injury_review": False},
+             "emerging_candidate": True, "injury_review": False,
+             "volatility15": 4.5, "uncertainty_group": "pooled",
+             "interval_method": "pooled", "uncertainty_half_width": 17},
             {"player_id": 7, "horizon": 14, "forecast": 45, "lower80": 10,
              "upper80": 80, "games": 4, "trend": "supported rise",
-             "emerging_candidate": True, "injury_review": False},
+             "emerging_candidate": True, "injury_review": False,
+             "volatility15": 5.5, "uncertainty_group": "high",
+             "interval_method": "volatility-calibrated", "uncertainty_half_width": 35,
+             "role_shift": "role increase", "production_shift": "production increase"},
         ])
         result = combine_forecasts(players, forecasts).iloc[0]
         self.assertEqual(result["positions"], "PG, G")
         self.assertEqual(result["points_7d"], 21)
         self.assertEqual(result["points_14d"], 45)
         self.assertTrue(result["emerging_candidate"])
+        self.assertEqual(result["uncertainty_group_14d"], "high")
+        self.assertEqual(result["role_shift_14d"], "role increase")
 
     def test_position_labels_handles_bad_json_and_unknown_slots(self):
         self.assertEqual(position_labels("[4, 99]"), "C")

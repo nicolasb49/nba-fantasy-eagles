@@ -39,8 +39,8 @@ For a non-default data directory, set `FANTASY_DATA_DIR=/absolute/path` before s
 - **Roster overview:** current roster, 7-/14-day projected points and game counts, uncertainty bounds, injury designations, and lower-projection roster slots.
 - **Add / Drop:** ranked alternatives, paired drop, positional fit, schedule-aware expected gain, forecast risks, league acquisition and lock settings, Holds, and Watchlist.
 - **Emerging players:** injury-screened available-player rankings for either forecast horizon.
-- **Player analysis:** player forecast intervals and historical league-scored game log with a five-game trend line.
-- **Backtest & trends:** chronological held-out MAE/RMSE, interval coverage, model selection, and historical trend persistence.
+- **Player analysis:** player forecast intervals with the uncertainty method/group, current role and production shift signals, and historical league-scored game log with a five-game trend line.
+- **Backtest & trends:** chronological held-out MAE/RMSE, pooled and volatility-conditioned interval results, shadow comparisons for recency/feature challengers, model selection, and historical change-signal persistence.
 
 The roster's summed forecast is a player-total reference, not a lineup-optimized matchup projection. Individual prediction intervals are not calibrated intervals for the difference between an add/drop pair. The historical evaluation cannot replay transactions because earlier fantasy pool, roster, and acquisition snapshots were not collected. See [FORECASTS.md](FORECASTS.md) and [RECOMMENDATIONS.md](RECOMMENDATIONS.md) for modeling and decision limitations.
 

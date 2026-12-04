@@ -18,6 +18,9 @@ STAT = {0:"pts", 1:"blk", 2:"stl", 3:"ast", 6:"reb", 11:"turnovers",
 SIGNALS = ["fp", "minutes", "efficiency", "involvement"]
 FEATURES = ["recent", "long", "median", "played", "rest", "starts", "sample",
             "minutes", "efficiency", "involvement", *["delta_"+s for s in SIGNALS]]
+EXTENDED_FEATURES = [*FEATURES, "ewm5_fp", "volatility15", "shift_fp_z",
+                     "shift_minutes_z", "shift_involvement_z"]
+CHANGE_THRESHOLD = 1.5
 
 
 def score(frame, rules):
@@ -50,15 +53,39 @@ def profile(rows, days, cutoff):
     current = summary(recent)
     older = values.iloc[:-5]
     delta = current - summary(older) if len(older) else np.zeros(4)
+    shifts = {}
+    for name, change in (("fp", delta[0]), ("minutes", delta[1]),
+                         ("involvement", delta[3])):
+        older_std = older[name].std(ddof=0) if len(older) else 0
+        shifts[f"shift_{name}_z"] = float(change / (older_std + 1))
+    enough_history = len(older) >= 5
+    minutes_shift = shifts["shift_minutes_z"]
+    involvement_shift = shifts["shift_involvement_z"]
+    role_shift = "insufficient history"
+    if enough_history:
+        role_shift = (
+            "role increase" if minutes_shift >= CHANGE_THRESHOLD
+            and involvement_shift >= CHANGE_THRESHOLD else
+            "role decrease" if minutes_shift <= -CHANGE_THRESHOLD
+            and involvement_shift <= -CHANGE_THRESHOLD else "stable")
+    production_shift = "insufficient history"
+    if enough_history:
+        production_shift = (
+            "production increase" if shifts["shift_fp_z"] >= CHANGE_THRESHOLD else
+            "production decrease" if shifts["shift_fp_z"] <= -CHANGE_THRESHOLD else
+            "stable")
     threshold = older.fp.median() if len(older) else np.inf
     repeated = (recent.fp > threshold).sum() >= 4
-    supported = len(older)>=5 and repeated and delta[0]>0 and delta[1]>0 and delta[3]>0
+    supported = enough_history and repeated and delta[0]>0 and delta[1]>0 and delta[3]>0
     return dict(recent=current[0], long=values.fp.mean(), median=recent.fp.median(),
                 played=(past.dnp.tail(5)==0).mean(), rest=cutoff-hist.day.iloc[-1],
                 starts=recent.starter.mean(), sample=len(values), minutes=current[1],
                 efficiency=current[2], involvement=current[3], **dict(zip(
                     ["delta_"+s for s in SIGNALS],delta)), trend="supported rise" if supported else
-                ("unconfirmed rise" if delta[0]>0 else "no rise"))
+                ("unconfirmed rise" if delta[0]>0 else "no rise"),
+                ewm5_fp=float(values.fp.ewm(halflife=5, adjust=False).mean().iloc[-1]),
+                volatility15=float(values.fp.std(ddof=0)), **shifts,
+                role_shift=role_shift, production_shift=production_shift)
 
 
 def samples(games, players, today, horizons=(7,14)):
@@ -102,13 +129,101 @@ def models():
                 min_samples_leaf=60,early_stopping=False,random_state=42)}
 
 
+def model_predictions(train, other, features=FEATURES, half_life_days=None):
+    train = train[train.games>0]
+    weights = None
+    if half_life_days is not None:
+        age = train.day.max() - train.day.to_numpy()
+        weights = np.exp(-np.log(2) * age / half_life_days)
+    result = {}
+    for name,model in models().items():
+        fit_options = {}
+        if weights is not None:
+            fit_options["ridge__sample_weight" if name == "ridge"
+                         else "sample_weight"] = weights
+        model.fit(train[features],train.target/train.games,**fit_options)
+        result[name] = model.predict(other[features])
+    return result
+
+
 def predictions(train, other):
     result = {"last5":other.recent.to_numpy(),"last15":other.long.to_numpy()}
-    train = train[train.games>0]
-    for name,model in models().items():
-        model.fit(train[FEATURES],train.target/train.games)
-        result[name] = model.predict(other[FEATURES])
+    result.update(model_predictions(train, other))
     return result
+
+
+def feature_challengers(train, other):
+    experiments = (
+        ("extended", EXTENDED_FEATURES, None),
+        ("decay_180d", FEATURES, 180),
+        ("decay_365d", FEATURES, 365),
+    )
+    return {
+        f"{label}_{model}": rate
+        for label, features, half_life in experiments
+        for model, rate in model_predictions(train, other, features, half_life).items()
+    }
+
+
+def conformal_radius(errors, coverage=0.8):
+    errors = np.asarray(errors, dtype=float)
+    if not len(errors):
+        raise ValueError("At least one calibration error is required")
+    quantile = min(1, np.ceil(coverage * (len(errors) + 1)) / len(errors))
+    return float(np.quantile(errors, quantile, method="higher"))
+
+
+def volatility_groups(values, cutpoints):
+    values = np.asarray(values, dtype=float)
+    groups = np.full(len(values), "unknown", dtype=object)
+    valid = np.isfinite(values)
+    groups[valid & (values < cutpoints[0])] = "low"
+    groups[valid & (values >= cutpoints[0]) & (values < cutpoints[1])] = "mid"
+    groups[valid & (values >= cutpoints[1])] = "high"
+    return groups
+
+
+def volatility_interval_radii(calibration_volatility, errors, forecast_volatility,
+                               min_group=100):
+    calibration_volatility = np.asarray(calibration_volatility, dtype=float)
+    errors = np.abs(np.asarray(errors, dtype=float))
+    forecast_volatility = np.asarray(forecast_volatility, dtype=float)
+    if len(calibration_volatility) != len(errors):
+        raise ValueError("Calibration volatility and errors must have equal length")
+    pooled_radius = conformal_radius(errors)
+    valid = calibration_volatility[np.isfinite(calibration_volatility)]
+    if not len(valid):
+        return {
+            "cutpoints": [float("nan"), float("nan")],
+            "calibration_group_sizes": {"low": 0, "mid": 0, "high": 0},
+            "group_radii": {"low": pooled_radius, "mid": pooled_radius,
+                            "high": pooled_radius},
+            "forecast_groups": np.full(len(forecast_volatility), "unknown", dtype=object),
+            "forecast_radii": np.full(len(forecast_volatility), pooled_radius),
+            "pooled_radius": pooled_radius,
+        }
+    cutpoints = np.quantile(valid, [1 / 3, 2 / 3])
+    calibration_groups = volatility_groups(calibration_volatility, cutpoints)
+    forecast_groups = volatility_groups(forecast_volatility, cutpoints)
+    group_sizes = {}
+    group_radii = {}
+    for group in ("low", "mid", "high"):
+        group_errors = errors[calibration_groups == group]
+        group_sizes[group] = len(group_errors)
+        group_radii[group] = (
+            conformal_radius(group_errors) if len(group_errors) >= min_group
+            else pooled_radius)
+    forecast_radii = np.array([
+        group_radii.get(group, pooled_radius) for group in forecast_groups
+    ])
+    return {
+        "cutpoints": [float(value) for value in cutpoints],
+        "calibration_group_sizes": group_sizes,
+        "group_radii": group_radii,
+        "forecast_groups": forecast_groups,
+        "forecast_radii": forecast_radii,
+        "pooled_radius": pooled_radius,
+    }
 
 
 def evaluate(rows):
@@ -132,19 +247,88 @@ def evaluate(rows):
                            conditional_mae=abs(rate*hold.games-hold.target).mean()))
     rates = pred[winner]
     deviations = abs(cal.target-rates[:len(cal)]*cal.games)
-    radius = np.quantile(deviations,min(1,np.ceil(.8*(len(cal)+1))/len(cal)),method="higher")
+    radius = conformal_radius(deviations)
     held = rates[len(cal):len(cal)+len(hold)]*hold.games
     live = rows[rows.live].copy()
     live["forecast"] = rates[len(cal)+len(hold):]*live.games
-    live["lower80"] = np.where(live.games,live.forecast-radius,0)
-    live["upper80"] = np.where(live.games,live.forecast+radius,0)
+    horizon = int(rows.horizon.iloc[0])
+    volatility_intervals = volatility_interval_radii(
+        cal.volatility15, deviations, hold.volatility15)
+    candidate_radii = volatility_intervals["forecast_radii"]
+    candidate_groups = volatility_intervals["forecast_groups"]
+    candidate_coverage = (
+        abs(held-hold.target) <= candidate_radii).mean()
+    candidate_group_check = {}
+    for group in ("low", "mid", "high"):
+        mask = candidate_groups == group
+        candidate_group_check[group] = dict(
+            rows=int(mask.sum()),
+            coverage=float((abs(held[mask]-hold.target.to_numpy()[mask])
+                            <= candidate_radii[mask]).mean()) if mask.any() else None,
+            half_width=float(candidate_radii[mask].mean()) if mask.any() else None)
+    apply_personalized = horizon == 14
+    selected_radii = candidate_radii if apply_personalized else np.full(len(hold), radius)
+    selected_coverage = (abs(held-hold.target) <= selected_radii).mean()
+    group_radii = volatility_intervals["group_radii"]
+    if apply_personalized:
+        live["uncertainty_group"] = volatility_groups(
+            live.volatility15, volatility_intervals["cutpoints"])
+        live_radii = live["uncertainty_group"].map(group_radii).fillna(radius).to_numpy()
+    else:
+        live["uncertainty_group"] = "pooled"
+        live_radii = np.full(len(live), radius)
+    live["interval_method"] = (
+        "volatility-calibrated" if apply_personalized else "pooled")
+    live["uncertainty_half_width"] = np.where(live.games, live_radii, 0)
+    live["lower80"] = np.where(live.games, live.forecast-live_radii, 0)
+    live["upper80"] = np.where(live.games, live.forecast+live_radii, 0)
     trend_check = {}
     for label, group in hold[hold.games>0].groupby("trend"):
         gain = group.target/group.games - (group.recent-group.delta_fp)
         trend_check[label] = dict(rows=len(group), future_gain_rate=(gain>0).mean(),
                                   median_gain=float(gain.median()))
+    change_check = {}
+    for feature in ("role_shift", "production_shift"):
+        change_check[feature] = {}
+        for label, group in hold[hold.games>0].groupby(feature):
+            gain = group.target/group.games - group.long
+            direction = (
+                1 if label in ("role increase", "production increase") else
+                -1 if label in ("role decrease", "production decrease") else 0)
+            change_check[feature][label] = dict(
+                rows=len(group), median_future_change=float(gain.median()),
+                future_change_positive_rate=float((gain > 0).mean()),
+                directional_persistence_rate=(
+                    float((gain * direction > 0).mean()) if direction else None))
+    validation_baseline_mae = abs(
+        preds[winner]*valid.pace-valid.target).mean()
+    test_baseline_mae = abs(
+        pred[winner][len(cal):len(cal)+len(hold)]*hold.pace-hold.target).mean()
+    challenger_results = []
+    challenger_valid = feature_challengers(earlier(validation), valid)
+    challenger_hold = feature_challengers(train, hold)
+    for name, valid_rates in challenger_valid.items():
+        validation_mae = abs(valid_rates*valid.pace-valid.target).mean()
+        test_mae = abs(challenger_hold[name]*hold.pace-hold.target).mean()
+        challenger_results.append(dict(
+            model=name, validation_mae=float(validation_mae), test_mae=float(test_mae),
+            validation_delta=float(validation_mae-validation_baseline_mae),
+            test_delta=float(test_mae-test_baseline_mae)))
     return live, dict(trend_check=trend_check, selected=winner,test_rows=len(hold),test_origins=int(hold.day.nunique()),
-        radius=radius,coverage=(abs(held-hold.target)<=radius).mean(),models=scores,
+        change_check=change_check, model_challengers=challenger_results,
+        validation_baseline_mae=float(validation_baseline_mae),
+        test_baseline_mae=float(test_baseline_mae),
+        radius=radius, pooled_coverage=float((abs(held-hold.target)<=radius).mean()),
+        coverage=float(selected_coverage),
+        volatility_interval_experiment=dict(
+            applied=apply_personalized,
+            method="volatility tertiles" if apply_personalized else "not applied",
+            calibration_group_sizes=volatility_intervals["calibration_group_sizes"],
+            calibration_half_widths=volatility_intervals["group_radii"],
+            test_coverage=float(candidate_coverage),
+            test_mean_half_width=float(candidate_radii.mean()),
+            test_groups=candidate_group_check),
+        models=scores,
         boundaries=[str(pd.Timestamp("1970-01-01")+pd.Timedelta(days=int(d)))[:10] for d in (validation,calibration,test)])
 
 
