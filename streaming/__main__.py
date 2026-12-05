@@ -8,6 +8,7 @@ from pathlib import Path
 import sqlite3
 from tempfile import NamedTemporaryFile
 
+from foundation.http import fetch
 from .espn import NBA_TIME, read_matchup
 from .planner import as_datetime, build_problem, build_report
 from season_strategy.io import matching_valuations
@@ -54,9 +55,9 @@ def read_inputs(args, today):
     return dict(snapshot), pool, forecasts, events, games, next(iter(versions))[0]
 
 
-def generate(args):
+def load_problem(args, *, get=fetch):
     requested_at = datetime.now(NBA_TIME)
-    matchup = read_matchup(args.season, args.league_id, args.team_id, requested_at)
+    matchup = read_matchup(args.season, args.league_id, args.team_id, requested_at, get=get)
     now = datetime.now(NBA_TIME)
     if now.date() != requested_at.date():
         raise ValueError("The scoring day changed while reading ESPN. Refresh the planner inputs")
@@ -64,6 +65,11 @@ def generate(args):
     if snapshot["period"] != matchup.current_day:
         raise ValueError("ESPN's scoring period changed. Refresh the league snapshot and forecasts")
     problem, eligible = build_problem(matchup, pool, forecasts, events, games, now)
+    return matchup, problem, eligible, snapshot, forecast_at, now
+
+
+def generate(args):
+    matchup, problem, eligible, snapshot, forecast_at, now = load_problem(args)
     report = {
         "generated_at": now.isoformat(),
         "forecast_at": forecast_at,

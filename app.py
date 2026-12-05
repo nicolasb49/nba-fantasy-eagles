@@ -14,6 +14,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
+from analyst.dashboard import show_analyst
 from dashboard import combine_forecasts, league_rosters, player_history
 from learning.dashboard import read_learning, show_learning
 from season_strategy.dashboard import show_season
@@ -108,6 +109,7 @@ def _load_data(signature):
         "trades": trades,
         "trades_stale": stale(trades, TRADES_PATH),
         "latest_injury_at": latest_injury[0] if latest_injury else None,
+        "schedule_fetched_at": schedule_fetched[0] if schedule_fetched else None,
     }
 
 
@@ -507,12 +509,15 @@ with st.sidebar:
     if recommendation_stale:
         st.warning("Recommendations do not match today's date or latest roster snapshot.")
 
-learning_tab, roster_tab, league_tab, moves_tab, streaming_tab, matchup_tab, trades_tab, season_tab, emerging_tab, player_tab, backtest_tab = st.tabs([
-    "Daily summary", "Roster overview", "League teams", "Add / Drop", "Streaming", "Matchup", "Trades", "Season strategy", "Emerging players",
+learning_tab, analyst_tab, roster_tab, league_tab, moves_tab, streaming_tab, matchup_tab, trades_tab, season_tab, emerging_tab, player_tab, backtest_tab = st.tabs([
+    "Daily summary", "Fantasy Analyst", "Roster overview", "League teams", "Add / Drop", "Streaming", "Matchup", "Trades", "Season strategy", "Emerging players",
     "Player analysis", "Backtest & trends"])
 
 with learning_tab:
     _daily_summary()
+
+with analyst_tab:
+    show_analyst(data, DB_PATH, FORECAST_DIR)
 
 with roster_tab:
     st.subheader("Current roster")

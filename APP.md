@@ -38,6 +38,7 @@ For a non-default data directory, set `FANTASY_DATA_DIR=/absolute/path` before s
 
 ## Dashboard sections
 
+- **Fantasy Analyst** offers conversational questions and what-if scenarios using dashboard evidence. See [local Ollama and hosted model setup](ANALYST.md).
 - **Daily summary** shows the top swap, players to watch, injury and rotation alerts, and observed outcomes for issued forecasts and advice.
 - **Roster overview:** current roster, 7-/14-day projected points and game counts, uncertainty bounds, injury designations, and lower-projection roster slots.
 - **League teams** shows the last sync time, all fantasy teams and roster counts. Choose a team or view all player assignments, lineup slots, position eligibility and ESPN injury designations.

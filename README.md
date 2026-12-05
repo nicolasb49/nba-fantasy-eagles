@@ -125,3 +125,5 @@ Use **Season strategy** for rest-of-season forecasts, actual ESPN playoff dates,
 Run the integrated local dashboard for roster forecasts, ranked recommendations, emerging players, historical player trends, and model evaluation. Follow the [dashboard setup guide](APP.md); install its dependencies with `python3 -m pip install -r requirements-app.txt`, then launch with `streamlit run app.py --server.address 127.0.0.1`.
 
 Schedule ESPN refreshes and forecasts, review timestamped advice against later game outcomes, and see the latest alerts and daily digest in the dashboard. [Continuous learning and alerts](LEARNING.md)
+
+Ask natural-language questions and run trade or streaming hypotheticals in the dashboard’s **Fantasy Analyst** tab. [Local Ollama and hosted model setup](ANALYST.md)

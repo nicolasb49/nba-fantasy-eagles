@@ -57,7 +57,7 @@ class WinTarget:
 
 
 def optimize(problem, budget=None, *, first_day="optional", allow_waivers=False, seconds=8,
-             win_target=None):
+             win_target=None, required_add=None):
     """Solve roster transitions and eligible starter assignment in one MILP."""
     players, days = problem.players, problem.days
     bounds, costs, rows = [], [], []
@@ -123,6 +123,11 @@ def optimize(problem, budget=None, *, first_day="optional", allow_waivers=False,
         constraint([(idx, 1) for idx in adds.values()], upper=budget)
     if first_day == "now":
         constraint([(adds[0, p.id], 1) for p in players], lower=1)
+    if required_add is not None:
+        target = [(index, 1) for (_, pid), index in adds.items() if pid == required_add]
+        if not target:
+            return None
+        constraint(target, lower=1)
     if win_target is not None:
         unknown = set()
         for scenario, threshold in enumerate(win_target.required):

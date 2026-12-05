@@ -36,15 +36,15 @@ def fantasy_cookie(path=Path(".env")):
     return {"Cookie": f"espn_s2={s2}; SWID={swid}"}
 
 
-def fetch(url, headers=None):
+def fetch(url, headers=None, *, timeout=25, attempts=3):
     headers = headers or {}
     if "Cookie" in headers and not url.startswith(FANTASY + "/"):
         raise SourceError("Invalid cookie destination")
     req = Request(url, headers={"Accept": "application/json", "Accept-Encoding": "gzip",
                                 "User-Agent": "nba-fantasy-eagles/1", **headers})
-    for attempt in range(3):
+    for attempt in range(attempts):
         try:
-            with build_opener(NoRedirect()).open(req, timeout=25) as resp:
+            with build_opener(NoRedirect()).open(req, timeout=timeout) as resp:
                 data = resp.read()
                 if resp.headers.get("Content-Encoding") == "gzip":
                     data = gzip.decompress(data)
@@ -53,13 +53,13 @@ def fetch(url, headers=None):
             code = exc.code
             if code in (401, 403):
                 raise SourceError(f"{urlsplit(url).hostname} denied access (HTTP {code})") from None
-            if code != 429 and code < 500 or attempt == 2:
+            if code != 429 and code < 500 or attempt == attempts - 1:
                 raise SourceError(f"HTTP {code} at {urlsplit(url).path}") from None
             delay = exc.headers.get("Retry-After", "")
             if delay.isdigit() and int(delay) > 60:
                 raise SourceError("Source requested a longer retry interval") from None
             time.sleep(int(delay) if delay.isdigit() else 2 ** attempt)
         except (URLError, TimeoutError, ConnectionError) as exc:
-            if attempt == 2:
+            if attempt == attempts - 1:
                 raise SourceError(f"{type(exc).__name__} contacting {urlsplit(url).hostname}") from None
             time.sleep(2 ** attempt)
