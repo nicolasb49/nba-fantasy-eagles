@@ -36,9 +36,9 @@ LEARNING_STATUS_PATH = DATA_DIR / "learning-status.json"
 LEAGUE_ID = 1099215579
 TEAM_ID = 5
 SEASON = 2027
-VIEWS = ("Daily summary", "Roster overview", "League teams", "Player analysis", "Add / Drop",
-         "Streaming", "Matchup", "Trades", "Season strategy", "Emerging players", "Backtest & trends",
-         "Fantasy Analyst")
+VIEWS = ("Daily summary", "Roster overview", "Fantasy Analyst", "Add / Drop", "Streaming",
+         "Matchup", "Trades", "Season strategy", "League teams", "Player analysis", "Emerging players",
+         "Backtest & trends")
 
 st.set_page_config(page_title="NBA Fantasy Eagles", layout="wide")
 
@@ -445,7 +445,6 @@ st.title("NBA Fantasy Eagles")
 st.caption("Version 2.0 · Local analytics for the 2026/27 season")
 
 with st.sidebar:
-    view = st.selectbox("Dashboard view", VIEWS, key="dashboard_view")
     if st.button("Refresh all analysis", type="primary", width="stretch"):
         _refresh()
     if st.button("Forecast from local data", width="stretch"):
@@ -487,374 +486,377 @@ with st.sidebar:
             for message in data["report_errors"]:
                 st.write(message)
 
-if view == "Daily summary":
-    _daily_summary()
+tabs = dict(zip(VIEWS, st.tabs(VIEWS, key="dashboard_tab", on_change="rerun")))
+view = st.session_state["dashboard_tab"]
+with tabs[view]:
+    if view == "Daily summary":
+        _daily_summary()
 
-if view == "Fantasy Analyst":
-    show_analyst(data, DB_PATH, FORECAST_DIR)
+    if view == "Fantasy Analyst":
+        show_analyst(data, DB_PATH, FORECAST_DIR)
 
-if view == "Roster overview":
-    st.subheader("Current roster")
-    roster = players.loc[players["status"] == "ROSTER"]
-    roster_7 = roster["points_7d"].sum(min_count=1) if "points_7d" in roster else None
-    roster_14 = roster["points_14d"].sum(min_count=1) if "points_14d" in roster else None
-    left, middle, right = st.columns(3)
-    left.metric("Rostered players", len(roster))
-    middle.metric("Projected roster points · 7 days", _number(roster_7, 0))
-    right.metric("Projected roster points · 14 days", _number(roster_14, 0))
-    if "points_14d" in roster:
-        st.caption(f"Individual totals cover {roster['points_14d'].count()} of {len(roster)} players. "
-                   "See Streaming for projections that apply lineup limits.")
-    if roster.empty:
-        st.info("The latest snapshot contains no roster players.")
-    else:
-        rank_column = "points_14d" if "points_14d" in roster else "player"
-        if rank_column == "points_14d":
-            chart_data = roster.sort_values(rank_column, ascending=True, na_position="first")
-            figure = px.bar(chart_data, x="points_14d", y="player", orientation="h",
-                            color="injury_status", title="Roster forecast - next 14 days",
-                            labels={"points_14d": "Fantasy points", "player": "Player",
-                                    "injury_status": "Injury status"})
-            st.plotly_chart(figure, width="stretch")
-        _player_table(roster.sort_values(rank_column, ascending=False, na_position="last"))
-    st.subheader("Lowest projected roster slots")
-    rec = data["recommendations"].get("summary", {})
-    weaknesses = rec.get("weaknesses", [])
-    if weaknesses:
-        st.dataframe(pd.DataFrame(weaknesses), hide_index=True, width="stretch")
-    else:
-        st.info("No current recommendation report. Update forecasts to generate one.")
+    if view == "Roster overview":
+        st.subheader("Current roster")
+        roster = players.loc[players["status"] == "ROSTER"]
+        roster_7 = roster["points_7d"].sum(min_count=1) if "points_7d" in roster else None
+        roster_14 = roster["points_14d"].sum(min_count=1) if "points_14d" in roster else None
+        left, middle, right = st.columns(3)
+        left.metric("Rostered players", len(roster))
+        middle.metric("Projected roster points · 7 days", _number(roster_7, 0))
+        right.metric("Projected roster points · 14 days", _number(roster_14, 0))
+        if "points_14d" in roster:
+            st.caption(f"Individual totals cover {roster['points_14d'].count()} of {len(roster)} players. "
+                       "See Streaming for projections that apply lineup limits.")
+        if roster.empty:
+            st.info("The latest snapshot contains no roster players.")
+        else:
+            rank_column = "points_14d" if "points_14d" in roster else "player"
+            if rank_column == "points_14d":
+                chart_data = roster.sort_values(rank_column, ascending=True, na_position="first")
+                figure = px.bar(chart_data, x="points_14d", y="player", orientation="h",
+                                color="injury_status", title="Roster forecast - next 14 days",
+                                labels={"points_14d": "Fantasy points", "player": "Player",
+                                        "injury_status": "Injury status"})
+                st.plotly_chart(figure, width="stretch")
+            _player_table(roster.sort_values(rank_column, ascending=False, na_position="last"))
+        st.subheader("Lowest projected roster slots")
+        rec = data["recommendations"].get("summary", {})
+        weaknesses = rec.get("weaknesses", [])
+        if weaknesses:
+            st.dataframe(pd.DataFrame(weaknesses), hide_index=True, width="stretch")
+        else:
+            st.info("No current recommendation report. Update forecasts to generate one.")
 
-if view == "League teams":
-    _league_teams(data)
+    if view == "League teams":
+        _league_teams(data)
 
-if view == "Add / Drop":
-    st.subheader("Ranked replacement options")
-    report = data["recommendations"]
-    if recommendation_stale:
-        st.warning("Recommendation report is stale. Rebuild it before acting.")
-    if report.get("league_constraints", {}).get("acquisition_blocked_by_ir"):
-        st.warning("ESPN requires an eligible player in each occupied IR slot before adding.")
-    summary = report.get("summary", {})
-    primary = summary.get("recommendations", [])
-    if primary:
-        best = primary[0]
-        message = (f"Add **{best['player']}** ({best['availability']}) for **{best['replaces']}** "
-                   f"· {best['expected_gain_7d']:+.1f} pts/7d · {best['expected_gain_14d']:+.1f} pts/14d.")
+    if view == "Add / Drop":
+        st.subheader("Ranked replacement options")
+        report = data["recommendations"]
         if recommendation_stale:
-            st.info(f"Last published option · {message}")
-        else:
-            st.success(message)
-        st.write(best["reason"])
-        if "season_gain" in best:
-            st.caption(f"Projected season lineup impact {best['season_gain']:+.1f} pts "
-                       f"· playoffs {best['playoff_gain']:+.1f} pts.")
-        if best.get("opportunity"):
-            st.caption(best["opportunity"].capitalize())
-        st.caption(f"14-day trend: {best.get('forecast_trend', 'not available')} | "
-                   f"emerging signal: {'yes' if best.get('emerging_candidate') else 'no'} | "
-                   f"14-day estimate: {best.get('candidate_14d_points_per_game', '-')} "
-                   f"points per game")
-        for risk in best.get("risks", []):
-            st.warning(risk)
-    elif report:
-        st.info("No Add/Drop pair currently clears the benefit and eligibility checks.")
-    else:
-        st.info("Refresh all analysis to generate add/drop recommendations.")
-    ranked = summary.get("ranked_adds", [])
-    if ranked:
-        st.markdown("**Ranked alternatives** - choose at most one; these are not simultaneous moves.")
-        st.dataframe(pd.DataFrame([{
-            "Rank": item["rank"], "Add": item["player"], "Availability": item["availability"],
-            "Drop": item["replaces"], "Type": item["type"],
-            "Gain - 7d": item["expected_gain_7d"], "Gain - 14d": item["expected_gain_14d"],
-            **({"Season gain": item["season_gain"], "Playoff gain": item["playoff_gain"]}
-               if "season_gain" in item else {}),
-            "Games - 7d (add/drop)": f"{item['candidate_games_7d']}/{item['drop_games_7d']}",
-            "Games - 14d (add/drop)": f"{item['candidate_games_14d']}/{item['drop_games_14d']}",
-            "Eligible fit": ", ".join(item["replacement_positions"]),
-            "Trend": item.get("forecast_trend"),
-            "Opportunity": item.get("opportunity"),
-            "Risks": "; ".join(item["risks"]),
-        } for item in ranked]), hide_index=True, width="stretch")
-    st.subheader("League transaction and lineup rules")
-    constraints = report.get("league_constraints", {})
-    if constraints:
-        st.json(constraints, expanded=False)
-    col1, col2 = st.columns(2)
-    with col1:
-        st.subheader("Holds")
-        holds = summary.get("holds", [])
-        if holds:
-            frame = pd.DataFrame(holds).sort_values(
-                "projected_points_14d", ascending=True, na_position="first")
-            st.dataframe(frame, hide_index=True, width="stretch")
-        else:
-            st.caption("No hold decisions to show.")
-    with col2:
-        st.subheader("Watchlist")
-        watchlist = summary.get("watchlist", [])
-        if watchlist:
-            st.dataframe(pd.DataFrame(watchlist), hide_index=True, width="stretch")
-        else:
-            st.caption("No watchlist players in the latest report.")
-    st.caption(report.get("valuation_method", ""))
-    season_context = report.get("season_strategy")
-    if season_context:
-        with st.expander("Season roster context"):
-            if season_context["holds"]:
-                st.write("Priority holds · " + ", ".join(row["player"] for row in season_context["holds"]))
-            if season_context["acquisition_targets"]:
-                st.dataframe(pd.DataFrame([{
-                    "Acquire": row["player"], "Release": row["replaces"],
-                    "14-day gain": row["gain"]["short"], "Season gain": row["gain"]["season"],
-                    "Playoff gain": row["gain"]["playoffs"],
-                } for row in season_context["acquisition_targets"][:5]]), hide_index=True, width="stretch")
-    backtest_limit = report.get("historical_backtest", {}).get("limitation")
-    if backtest_limit:
-        st.caption(backtest_limit)
-
-if view == "Streaming":
-    _streaming(data)
-
-if view == "Matchup":
-    _matchup(data)
-
-if view == "Trades":
-    show_trades(data["trades"], data["trades_stale"])
-
-if view == "Season strategy":
-    show_season(data["trades"], data["trades_stale"])
-
-if view == "Emerging players":
-    st.subheader("Emerging available players")
-    available = players.loc[players["status"].isin(("FREEAGENT", "WAIVERS"))]
-    st.caption("Watch for temporary vacancies and players keeping a larger role with teammates available.")
-    horizon = st.radio("Rank within forecast horizon", (7, 14), horizontal=True, index=1)
-    candidates = (
-        available.loc[available["emerging_candidate"]].copy()
-        if "emerging_candidate" in available else available.iloc[0:0].copy())
-    if "opportunity" in candidates and not candidates.empty:
-        labels = sorted(candidates["opportunity"].dropna().unique())
-        selection = st.selectbox("Opportunity", ["All", *labels])
-        if selection != "All":
-            candidates = candidates[candidates.opportunity.eq(selection)]
-    if candidates.empty:
-        st.info("No available players match the current opportunity and availability filters.")
-    else:
-        score_column = f"points_{horizon}d"
-        candidates = candidates.sort_values(score_column, ascending=False, na_position="last")
-        display = candidates[["player", "status", "positions", "injury_status",
-                              score_column, f"games_{horizon}d"]].rename(columns={
-            "player": "Player", "status": "Availability", "positions": "Positions",
-            "injury_status": "Injury", score_column: f"Projected points - {horizon}d",
-            f"games_{horizon}d": "Scheduled games",
-        })
-        low_col, high_col = f"low_{horizon}d", f"high_{horizon}d"
-        display["80% forecast range"] = [
-            f"{_number(lo)} - {_number(hi)}"
-            for lo, hi in zip(candidates[low_col], candidates[high_col])]
-        for field, name in (
-            ("opportunity", "Opportunity"), ("opportunity_drivers", "Teammates"),
-            ("teammate_minutes_delta", "Next-game minute change from teammates"),
-            ("teammate_involvement_delta", "Next-game involvement change from teammates"),
-            (f"opportunity_adjustment_{horizon}d", "Fantasy points adjustment"),
-        ):
-            if field in candidates:
-                display[name] = candidates[field]
-        st.dataframe(display, hide_index=True, width="stretch")
-        emerging_figure = px.bar(
-            candidates.head(15).sort_values(score_column, ascending=True),
-            x=score_column, y="player", orientation="h",
-            title=f"Top emerging candidates - next {horizon} days",
-            labels={score_column: "Fantasy points", "player": "Player"})
-        st.plotly_chart(emerging_figure, width="stretch")
-    with st.expander("Current injury reports, absences and returns"):
-        watch = data["injury_watch"]
-        if watch.empty:
-            st.caption("No recent report or observed absence or return appears in the current forecast.")
-        else:
-            st.caption("Report status is shown as published. Forecast evidence reflects the latest usable observation.")
-            visible = watch.rename(columns={
-                "player": "Player", "status": "Report status", "source": "Source",
-                "observed_at": "Observed at", "availability_evidence": "Forecast evidence",
-                "consecutive_misses": "Games missed", "returning": "Returning",
-                "next_game_play_probability": "Next-game play estimate", "detail": "Report details",
-            }).drop(columns=["player_id", "team_id"])
-            st.dataframe(visible, hide_index=True, width="stretch",
-                         column_config={"Next-game play estimate": st.column_config.NumberColumn(format="percent")})
-
-if view == "Player analysis":
-    st.subheader("Individual player analysis")
-    if players.empty:
-        st.info("No players in the current league snapshot.")
-    else:
-        player_map = dict(zip(players["player_id"], players["player"] + " | " + players["status"]))
-        forecastable = (
-            players.loc[players["points_14d"].notna()]
-            if "points_14d" in players else players.iloc[0:0])
-        preferred = forecastable.loc[forecastable["status"] == "ROSTER"]
-        if preferred.empty:
-            preferred = forecastable
-        initial_player_id = (preferred.sort_values("points_14d", ascending=False).iloc[0]["player_id"]
-                             if not preferred.empty else players.iloc[0]["player_id"])
-        player_ids = players["player_id"].tolist()
-        selected_id = st.selectbox("Player", players["player_id"].tolist(),
-                                   index=player_ids.index(initial_player_id),
-                                   format_func=lambda value: player_map[value])
-        selected = players.loc[players["player_id"] == selected_id].iloc[0]
-        if pd.isna(selected.get("points_14d")):
-            st.info("No current projection: the model needs a recent current-season appearance.")
-        forecast_left, forecast_right = st.columns(2)
-        for column, horizon in ((forecast_left, 7), (forecast_right, 14)):
-            with column:
-                st.markdown(f"**{horizon}-day projection**")
-                points = selected.get(f"points_{horizon}d")
-                games = selected.get(f"games_{horizon}d")
-                low, high = selected.get(f"low_{horizon}d"), selected.get(f"high_{horizon}d")
-                st.metric("Expected fantasy points", _number(points),
-                          f"{_number(low)} - {_number(high)} 80% interval")
-                st.caption(f"Scheduled team games: {_number(games, 0)}")
-                if pd.notna(selected.get(f"expected_games_{horizon}d")):
-                    st.caption(f"Expected appearances: {_number(selected[f'expected_games_{horizon}d'])}")
-                method = selected.get(f"interval_method_{horizon}d")
-                group = selected.get(f"uncertainty_group_{horizon}d")
-                if pd.notna(method):
-                    group_label = str(group) if pd.notna(group) else "pooled"
-                    st.caption(f"Uncertainty: {method} | {group_label}")
-        role_shift = selected.get("role_shift_14d")
-        production_shift = selected.get("production_shift_14d")
-        if pd.notna(role_shift) or pd.notna(production_shift):
-            st.caption(
-                f"Recent structural signals (14-day profile): role "
-                f"{role_shift if pd.notna(role_shift) else 'not available'}; production "
-                f"{production_shift if pd.notna(production_shift) else 'not available'}. "
-                "Signals compare the latest five "
-                "team opportunities with the preceding ten.")
-        st.write(f"Eligibility: **{selected['positions']}** | "
-                 f"Roster state: **{selected['status']}** | "
-                 f"Injury status: **{selected.get('injury_status') or 'not reported'}**")
-        probability = selected.get("next_game_play_probability")
-        if pd.notna(probability):
-            st.write(f"Estimated next-game play probability **{probability:.0%}** "
-                     f"({selected['availability_evidence']})")
-            st.caption(f"Next-game minutes if playing {_number(selected.get('next_game_minutes_if_playing'))} | "
-                       f"consecutive team games missed {_number(selected.get('consecutive_misses'), 0)}")
-            if str(selected.get("returning")).lower() == "true":
-                st.caption("Early return from an extended absence.")
-        detail = selected.get("injury_detail")
-        if pd.notna(detail):
-            st.caption(f"{detail} ({selected.get('injury_observed_at')})")
-        opportunity = selected.get("opportunity")
-        if pd.notna(opportunity) and opportunity != "no opportunity signal":
-            drivers = selected.get("opportunity_drivers")
-            st.write(opportunity.capitalize() + (f" · {drivers}" if pd.notna(drivers) else ""))
-        scoring = json.loads(snapshot["scoring_json"])
-        try:
-            history = player_history(DB_PATH, selected_id, scoring)
-        except (sqlite3.Error, ValueError, KeyError) as exc:
-            st.error(f"Could not calculate historical fantasy points: {exc}")
-            history = pd.DataFrame()
-        if history.empty:
-            st.info("No identified completed game history is available for this player.")
-        else:
-            figure = go.Figure()
-            figure.add_trace(go.Scatter(x=history["game_date"], y=history["fantasy_points"],
-                                        mode="lines+markers", name="Game points"))
-            figure.add_trace(go.Scatter(x=history["game_date"], y=history["rolling5"],
-                                        mode="lines", name="5-game average"))
-            figure.update_layout(title=f"{selected['player']} - historical fantasy points",
-                                 xaxis_title="Game date", yaxis_title="League fantasy points",
-                                 hovermode="x unified")
-            st.plotly_chart(figure, width="stretch")
-            st.dataframe(history[["game_date", "season", "fantasy_points", "minutes",
-                                 "pts", "reb", "ast", "stl", "blk", "turnovers"]]
-                         .sort_values("game_date", ascending=False).head(20),
-                         hide_index=True, width="stretch")
-        if pd.notna(selected.get("if_next_game_missed_14d")):
-            st.caption(f"14-day scenario if the next scheduled game is missed: "
-                       f"{_number(selected['if_next_game_missed_14d'])} points.")
-
-if view == "Backtest & trends":
-    st.subheader("Held-out model evaluation")
-    evaluation = data["evaluation"]
-    if not evaluation:
-        st.info("No evaluation report found. Update forecasts to build the historical backtest.")
-    else:
-        metric_cols = st.columns(2)
-        for column, horizon in zip(metric_cols, ("7", "14")):
-            details = evaluation.get(horizon, {})
-            selected_model = details.get("selected")
-            model_rows = details.get("models", [])
-            selected_metrics = next((row for row in model_rows
-                                     if row["model"] == selected_model), {})
-            with column:
-                st.metric(f"{horizon}-day selected model", selected_model or "-")
-                st.metric("Held-out MAE", _number(selected_metrics.get("mae")))
-                st.caption(
-                    f"{details.get('test_rows', 0):,} player-windows | "
-                    f"{details.get('test_origins', 0)} held-out origins | "
-                    f"80% interval coverage {_number(details.get('coverage', float('nan')) * 100)}%")
-                interval = details.get("volatility_interval_experiment", {})
-                if interval:
-                    st.caption(
-                        f"Volatility-band experiment: "
-                        f"{_number(interval.get('test_coverage', float('nan')) * 100)}% "
-                        f"coverage; {_number(interval.get('test_mean_half_width'))} point "
-                        f"mean half-width; {'applied' if interval.get('applied') else 'not applied'}")
-                replay = details.get("opportunity_replay", {})
-                if replay.get("rows"):
-                    st.caption(f"Rotation replay MAE {_number(replay['context_fp_mae'])} "
-                               f"vs {_number(replay['baseline_fp_mae'])} baseline "
-                               f"across {replay['rows']:,} player-windows.")
-        injury_replay = evaluation.get("opportunity", {}).get("injury_report_replay")
-        if injury_replay is not None:
-            count = injury_replay["reported_player_games"]
-            if count:
-                st.caption(f"Injury report replay used {count:,} player-games. "
-                           f"Brier score {_number(injury_replay['availability_brier'], 3)} "
-                           f"vs {_number(injury_replay['recent_participation_brier'], 3)} recent-participation baseline.")
+            st.warning("Recommendation report is stale. Rebuild it before acting.")
+        if report.get("league_constraints", {}).get("acquisition_blocked_by_ir"):
+            st.warning("ESPN requires an eligible player in each occupied IR slot before adding.")
+        summary = report.get("summary", {})
+        primary = summary.get("recommendations", [])
+        if primary:
+            best = primary[0]
+            message = (f"Add **{best['player']}** ({best['availability']}) for **{best['replaces']}** "
+                       f"· {best['expected_gain_7d']:+.1f} pts/7d · {best['expected_gain_14d']:+.1f} pts/14d.")
+            if recommendation_stale:
+                st.info(f"Last published option · {message}")
             else:
-                st.caption("No completed player-games had an eligible pregame injury report in the archive.")
-        horizon_evaluations = {horizon: evaluation.get(horizon, {}) for horizon in ("7", "14")}
-        model_frame = pd.DataFrame([
-            {"Horizon": f"{horizon} days", "Model": row["model"], "MAE": row["mae"],
-             "RMSE": row["rmse"], "Conditional MAE": row["conditional_mae"]}
-            for horizon, details in horizon_evaluations.items() for row in details.get("models", [])
-        ])
-        if not model_frame.empty:
-            st.plotly_chart(px.bar(model_frame, x="Model", y="MAE", color="Horizon",
-                                   barmode="group", title="Held-out forecast MAE"),
-                            width="stretch")
-            st.dataframe(model_frame, hide_index=True, width="stretch")
-        trend_rows = []
-        for horizon, details in horizon_evaluations.items():
-            for label, stats in details.get("trend_check", {}).items():
-                trend_rows.append({"Horizon": f"{horizon} days", "Trend": label,
-                                   "Future gain rate": stats["future_gain_rate"],
-                                   "Sample rows": stats["rows"]})
-        trend_frame = pd.DataFrame(trend_rows)
-        if not trend_frame.empty:
-            st.plotly_chart(px.bar(trend_frame, x="Trend", y="Future gain rate",
-                                   color="Horizon", barmode="group",
-                                   title="Historical trend persistence"),
-                            width="stretch")
-            st.dataframe(trend_frame, hide_index=True, width="stretch")
-        change_rows = []
-        for horizon, details in horizon_evaluations.items():
-            for signal, groups in details.get("change_check", {}).items():
-                for label, stats in groups.items():
-                    change_rows.append({
-                        "Horizon": f"{horizon} days", "Signal": signal,
-                        "Change": label, "Sample rows": stats["rows"],
-                        "Median future change": stats["median_future_change"],
-                        "Directional persistence": stats["directional_persistence_rate"],
-                    })
-        if change_rows:
-            st.subheader("Role and production change persistence")
-            st.caption("Future per-team-game fantasy points versus the pre-origin 15-opportunity "
-                       "average; change signals use only pre-origin data.")
-            st.dataframe(pd.DataFrame(change_rows), hide_index=True, width="stretch")
-        st.caption("Chronological holdout; totals use historical schedule pace where archived "
-                   "pregame schedules are unavailable. This is forecast evaluation, not a "
-                   "transaction-level add/drop backtest.")
+                st.success(message)
+            st.write(best["reason"])
+            if "season_gain" in best:
+                st.caption(f"Projected season lineup impact {best['season_gain']:+.1f} pts "
+                           f"· playoffs {best['playoff_gain']:+.1f} pts.")
+            if best.get("opportunity"):
+                st.caption(best["opportunity"].capitalize())
+            st.caption(f"14-day trend: {best.get('forecast_trend', 'not available')} | "
+                       f"emerging signal: {'yes' if best.get('emerging_candidate') else 'no'} | "
+                       f"14-day estimate: {best.get('candidate_14d_points_per_game', '-')} "
+                       f"points per game")
+            for risk in best.get("risks", []):
+                st.warning(risk)
+        elif report:
+            st.info("No Add/Drop pair currently clears the benefit and eligibility checks.")
+        else:
+            st.info("Refresh all analysis to generate add/drop recommendations.")
+        ranked = summary.get("ranked_adds", [])
+        if ranked:
+            st.markdown("**Ranked alternatives** - choose at most one; these are not simultaneous moves.")
+            st.dataframe(pd.DataFrame([{
+                "Rank": item["rank"], "Add": item["player"], "Availability": item["availability"],
+                "Drop": item["replaces"], "Type": item["type"],
+                "Gain - 7d": item["expected_gain_7d"], "Gain - 14d": item["expected_gain_14d"],
+                **({"Season gain": item["season_gain"], "Playoff gain": item["playoff_gain"]}
+                   if "season_gain" in item else {}),
+                "Games - 7d (add/drop)": f"{item['candidate_games_7d']}/{item['drop_games_7d']}",
+                "Games - 14d (add/drop)": f"{item['candidate_games_14d']}/{item['drop_games_14d']}",
+                "Eligible fit": ", ".join(item["replacement_positions"]),
+                "Trend": item.get("forecast_trend"),
+                "Opportunity": item.get("opportunity"),
+                "Risks": "; ".join(item["risks"]),
+            } for item in ranked]), hide_index=True, width="stretch")
+        st.subheader("League transaction and lineup rules")
+        constraints = report.get("league_constraints", {})
+        if constraints:
+            st.json(constraints, expanded=False)
+        col1, col2 = st.columns(2)
+        with col1:
+            st.subheader("Holds")
+            holds = summary.get("holds", [])
+            if holds:
+                frame = pd.DataFrame(holds).sort_values(
+                    "projected_points_14d", ascending=True, na_position="first")
+                st.dataframe(frame, hide_index=True, width="stretch")
+            else:
+                st.caption("No hold decisions to show.")
+        with col2:
+            st.subheader("Watchlist")
+            watchlist = summary.get("watchlist", [])
+            if watchlist:
+                st.dataframe(pd.DataFrame(watchlist), hide_index=True, width="stretch")
+            else:
+                st.caption("No watchlist players in the latest report.")
+        st.caption(report.get("valuation_method", ""))
+        season_context = report.get("season_strategy")
+        if season_context:
+            with st.expander("Season roster context"):
+                if season_context["holds"]:
+                    st.write("Priority holds · " + ", ".join(row["player"] for row in season_context["holds"]))
+                if season_context["acquisition_targets"]:
+                    st.dataframe(pd.DataFrame([{
+                        "Acquire": row["player"], "Release": row["replaces"],
+                        "14-day gain": row["gain"]["short"], "Season gain": row["gain"]["season"],
+                        "Playoff gain": row["gain"]["playoffs"],
+                    } for row in season_context["acquisition_targets"][:5]]), hide_index=True, width="stretch")
+        backtest_limit = report.get("historical_backtest", {}).get("limitation")
+        if backtest_limit:
+            st.caption(backtest_limit)
+
+    if view == "Streaming":
+        _streaming(data)
+
+    if view == "Matchup":
+        _matchup(data)
+
+    if view == "Trades":
+        show_trades(data["trades"], data["trades_stale"])
+
+    if view == "Season strategy":
+        show_season(data["trades"], data["trades_stale"])
+
+    if view == "Emerging players":
+        st.subheader("Emerging available players")
+        available = players.loc[players["status"].isin(("FREEAGENT", "WAIVERS"))]
+        st.caption("Watch for temporary vacancies and players keeping a larger role with teammates available.")
+        horizon = st.radio("Rank within forecast horizon", (7, 14), horizontal=True, index=1)
+        candidates = (
+            available.loc[available["emerging_candidate"]].copy()
+            if "emerging_candidate" in available else available.iloc[0:0].copy())
+        if "opportunity" in candidates and not candidates.empty:
+            labels = sorted(candidates["opportunity"].dropna().unique())
+            selection = st.selectbox("Opportunity", ["All", *labels])
+            if selection != "All":
+                candidates = candidates[candidates.opportunity.eq(selection)]
+        if candidates.empty:
+            st.info("No available players match the current opportunity and availability filters.")
+        else:
+            score_column = f"points_{horizon}d"
+            candidates = candidates.sort_values(score_column, ascending=False, na_position="last")
+            display = candidates[["player", "status", "positions", "injury_status",
+                                  score_column, f"games_{horizon}d"]].rename(columns={
+                "player": "Player", "status": "Availability", "positions": "Positions",
+                "injury_status": "Injury", score_column: f"Projected points - {horizon}d",
+                f"games_{horizon}d": "Scheduled games",
+            })
+            low_col, high_col = f"low_{horizon}d", f"high_{horizon}d"
+            display["80% forecast range"] = [
+                f"{_number(lo)} - {_number(hi)}"
+                for lo, hi in zip(candidates[low_col], candidates[high_col])]
+            for field, name in (
+                ("opportunity", "Opportunity"), ("opportunity_drivers", "Teammates"),
+                ("teammate_minutes_delta", "Next-game minute change from teammates"),
+                ("teammate_involvement_delta", "Next-game involvement change from teammates"),
+                (f"opportunity_adjustment_{horizon}d", "Fantasy points adjustment"),
+            ):
+                if field in candidates:
+                    display[name] = candidates[field]
+            st.dataframe(display, hide_index=True, width="stretch")
+            emerging_figure = px.bar(
+                candidates.head(15).sort_values(score_column, ascending=True),
+                x=score_column, y="player", orientation="h",
+                title=f"Top emerging candidates - next {horizon} days",
+                labels={score_column: "Fantasy points", "player": "Player"})
+            st.plotly_chart(emerging_figure, width="stretch")
+        with st.expander("Current injury reports, absences and returns"):
+            watch = data["injury_watch"]
+            if watch.empty:
+                st.caption("No recent report or observed absence or return appears in the current forecast.")
+            else:
+                st.caption("Report status is shown as published. Forecast evidence reflects the latest usable observation.")
+                visible = watch.rename(columns={
+                    "player": "Player", "status": "Report status", "source": "Source",
+                    "observed_at": "Observed at", "availability_evidence": "Forecast evidence",
+                    "consecutive_misses": "Games missed", "returning": "Returning",
+                    "next_game_play_probability": "Next-game play estimate", "detail": "Report details",
+                }).drop(columns=["player_id", "team_id"])
+                st.dataframe(visible, hide_index=True, width="stretch",
+                             column_config={"Next-game play estimate": st.column_config.NumberColumn(format="percent")})
+
+    if view == "Player analysis":
+        st.subheader("Individual player analysis")
+        if players.empty:
+            st.info("No players in the current league snapshot.")
+        else:
+            player_map = dict(zip(players["player_id"], players["player"] + " | " + players["status"]))
+            forecastable = (
+                players.loc[players["points_14d"].notna()]
+                if "points_14d" in players else players.iloc[0:0])
+            preferred = forecastable.loc[forecastable["status"] == "ROSTER"]
+            if preferred.empty:
+                preferred = forecastable
+            initial_player_id = (preferred.sort_values("points_14d", ascending=False).iloc[0]["player_id"]
+                                 if not preferred.empty else players.iloc[0]["player_id"])
+            player_ids = players["player_id"].tolist()
+            selected_id = st.selectbox("Player", players["player_id"].tolist(),
+                                       index=player_ids.index(initial_player_id),
+                                       format_func=lambda value: player_map[value])
+            selected = players.loc[players["player_id"] == selected_id].iloc[0]
+            if pd.isna(selected.get("points_14d")):
+                st.info("No current projection: the model needs a recent current-season appearance.")
+            forecast_left, forecast_right = st.columns(2)
+            for column, horizon in ((forecast_left, 7), (forecast_right, 14)):
+                with column:
+                    st.markdown(f"**{horizon}-day projection**")
+                    points = selected.get(f"points_{horizon}d")
+                    games = selected.get(f"games_{horizon}d")
+                    low, high = selected.get(f"low_{horizon}d"), selected.get(f"high_{horizon}d")
+                    st.metric("Expected fantasy points", _number(points),
+                              f"{_number(low)} - {_number(high)} 80% interval")
+                    st.caption(f"Scheduled team games: {_number(games, 0)}")
+                    if pd.notna(selected.get(f"expected_games_{horizon}d")):
+                        st.caption(f"Expected appearances: {_number(selected[f'expected_games_{horizon}d'])}")
+                    method = selected.get(f"interval_method_{horizon}d")
+                    group = selected.get(f"uncertainty_group_{horizon}d")
+                    if pd.notna(method):
+                        group_label = str(group) if pd.notna(group) else "pooled"
+                        st.caption(f"Uncertainty: {method} | {group_label}")
+            role_shift = selected.get("role_shift_14d")
+            production_shift = selected.get("production_shift_14d")
+            if pd.notna(role_shift) or pd.notna(production_shift):
+                st.caption(
+                    f"Recent structural signals (14-day profile): role "
+                    f"{role_shift if pd.notna(role_shift) else 'not available'}; production "
+                    f"{production_shift if pd.notna(production_shift) else 'not available'}. "
+                    "Signals compare the latest five "
+                    "team opportunities with the preceding ten.")
+            st.write(f"Eligibility: **{selected['positions']}** | "
+                     f"Roster state: **{selected['status']}** | "
+                     f"Injury status: **{selected.get('injury_status') or 'not reported'}**")
+            probability = selected.get("next_game_play_probability")
+            if pd.notna(probability):
+                st.write(f"Estimated next-game play probability **{probability:.0%}** "
+                         f"({selected['availability_evidence']})")
+                st.caption(f"Next-game minutes if playing {_number(selected.get('next_game_minutes_if_playing'))} | "
+                           f"consecutive team games missed {_number(selected.get('consecutive_misses'), 0)}")
+                if str(selected.get("returning")).lower() == "true":
+                    st.caption("Early return from an extended absence.")
+            detail = selected.get("injury_detail")
+            if pd.notna(detail):
+                st.caption(f"{detail} ({selected.get('injury_observed_at')})")
+            opportunity = selected.get("opportunity")
+            if pd.notna(opportunity) and opportunity != "no opportunity signal":
+                drivers = selected.get("opportunity_drivers")
+                st.write(opportunity.capitalize() + (f" · {drivers}" if pd.notna(drivers) else ""))
+            scoring = json.loads(snapshot["scoring_json"])
+            try:
+                history = player_history(DB_PATH, selected_id, scoring)
+            except (sqlite3.Error, ValueError, KeyError) as exc:
+                st.error(f"Could not calculate historical fantasy points: {exc}")
+                history = pd.DataFrame()
+            if history.empty:
+                st.info("No identified completed game history is available for this player.")
+            else:
+                figure = go.Figure()
+                figure.add_trace(go.Scatter(x=history["game_date"], y=history["fantasy_points"],
+                                            mode="lines+markers", name="Game points"))
+                figure.add_trace(go.Scatter(x=history["game_date"], y=history["rolling5"],
+                                            mode="lines", name="5-game average"))
+                figure.update_layout(title=f"{selected['player']} - historical fantasy points",
+                                     xaxis_title="Game date", yaxis_title="League fantasy points",
+                                     hovermode="x unified")
+                st.plotly_chart(figure, width="stretch")
+                st.dataframe(history[["game_date", "season", "fantasy_points", "minutes",
+                                     "pts", "reb", "ast", "stl", "blk", "turnovers"]]
+                             .sort_values("game_date", ascending=False).head(20),
+                             hide_index=True, width="stretch")
+            if pd.notna(selected.get("if_next_game_missed_14d")):
+                st.caption(f"14-day scenario if the next scheduled game is missed: "
+                           f"{_number(selected['if_next_game_missed_14d'])} points.")
+
+    if view == "Backtest & trends":
+        st.subheader("Held-out model evaluation")
+        evaluation = data["evaluation"]
+        if not evaluation:
+            st.info("No evaluation report found. Update forecasts to build the historical backtest.")
+        else:
+            metric_cols = st.columns(2)
+            for column, horizon in zip(metric_cols, ("7", "14")):
+                details = evaluation.get(horizon, {})
+                selected_model = details.get("selected")
+                model_rows = details.get("models", [])
+                selected_metrics = next((row for row in model_rows
+                                         if row["model"] == selected_model), {})
+                with column:
+                    st.metric(f"{horizon}-day selected model", selected_model or "-")
+                    st.metric("Held-out MAE", _number(selected_metrics.get("mae")))
+                    st.caption(
+                        f"{details.get('test_rows', 0):,} player-windows | "
+                        f"{details.get('test_origins', 0)} held-out origins | "
+                        f"80% interval coverage {_number(details.get('coverage', float('nan')) * 100)}%")
+                    interval = details.get("volatility_interval_experiment", {})
+                    if interval:
+                        st.caption(
+                            f"Volatility-band experiment: "
+                            f"{_number(interval.get('test_coverage', float('nan')) * 100)}% "
+                            f"coverage; {_number(interval.get('test_mean_half_width'))} point "
+                            f"mean half-width; {'applied' if interval.get('applied') else 'not applied'}")
+                    replay = details.get("opportunity_replay", {})
+                    if replay.get("rows"):
+                        st.caption(f"Rotation replay MAE {_number(replay['context_fp_mae'])} "
+                                   f"vs {_number(replay['baseline_fp_mae'])} baseline "
+                                   f"across {replay['rows']:,} player-windows.")
+            injury_replay = evaluation.get("opportunity", {}).get("injury_report_replay")
+            if injury_replay is not None:
+                count = injury_replay["reported_player_games"]
+                if count:
+                    st.caption(f"Injury report replay used {count:,} player-games. "
+                               f"Brier score {_number(injury_replay['availability_brier'], 3)} "
+                               f"vs {_number(injury_replay['recent_participation_brier'], 3)} recent-participation baseline.")
+                else:
+                    st.caption("No completed player-games had an eligible pregame injury report in the archive.")
+            horizon_evaluations = {horizon: evaluation.get(horizon, {}) for horizon in ("7", "14")}
+            model_frame = pd.DataFrame([
+                {"Horizon": f"{horizon} days", "Model": row["model"], "MAE": row["mae"],
+                 "RMSE": row["rmse"], "Conditional MAE": row["conditional_mae"]}
+                for horizon, details in horizon_evaluations.items() for row in details.get("models", [])
+            ])
+            if not model_frame.empty:
+                st.plotly_chart(px.bar(model_frame, x="Model", y="MAE", color="Horizon",
+                                       barmode="group", title="Held-out forecast MAE"),
+                                width="stretch")
+                st.dataframe(model_frame, hide_index=True, width="stretch")
+            trend_rows = []
+            for horizon, details in horizon_evaluations.items():
+                for label, stats in details.get("trend_check", {}).items():
+                    trend_rows.append({"Horizon": f"{horizon} days", "Trend": label,
+                                       "Future gain rate": stats["future_gain_rate"],
+                                       "Sample rows": stats["rows"]})
+            trend_frame = pd.DataFrame(trend_rows)
+            if not trend_frame.empty:
+                st.plotly_chart(px.bar(trend_frame, x="Trend", y="Future gain rate",
+                                       color="Horizon", barmode="group",
+                                       title="Historical trend persistence"),
+                                width="stretch")
+                st.dataframe(trend_frame, hide_index=True, width="stretch")
+            change_rows = []
+            for horizon, details in horizon_evaluations.items():
+                for signal, groups in details.get("change_check", {}).items():
+                    for label, stats in groups.items():
+                        change_rows.append({
+                            "Horizon": f"{horizon} days", "Signal": signal,
+                            "Change": label, "Sample rows": stats["rows"],
+                            "Median future change": stats["median_future_change"],
+                            "Directional persistence": stats["directional_persistence_rate"],
+                        })
+            if change_rows:
+                st.subheader("Role and production change persistence")
+                st.caption("Future per-team-game fantasy points versus the pre-origin 15-opportunity "
+                           "average; change signals use only pre-origin data.")
+                st.dataframe(pd.DataFrame(change_rows), hide_index=True, width="stretch")
+            st.caption("Chronological holdout; totals use historical schedule pace where archived "
+                       "pregame schedules are unavailable. This is forecast evaluation, not a "
+                       "transaction-level add/drop backtest.")

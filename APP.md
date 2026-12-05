@@ -23,7 +23,7 @@ python -m learning
 streamlit run app.py --server.address 127.0.0.1
 ```
 
-Open the local URL printed by Streamlit (normally `http://127.0.0.1:8501`). The checked-in Streamlit config binds to `127.0.0.1` and disables usage telemetry. The hourly local refresh is described in [Continuous learning and alerts](LEARNING.md). Choose a section in **Dashboard view**. The app builds charts and tables only for the selected view.
+Open the local URL printed by Streamlit (normally `http://127.0.0.1:8501`). The checked-in Streamlit config binds to `127.0.0.1` and disables usage telemetry. The hourly local refresh is described in [Continuous learning and alerts](LEARNING.md). Choose one of the tabs above the dashboard content. The app builds charts and tables only for the active tab.
 
 - **Refresh all analysis** collects ESPN/NBA data, issues forecasts and advice, then updates both planning views, trade valuations and season projections. The same workflow runs hourly.
 - **Forecast from local data** issues a forecast and standalone advice using the existing database. Previously issued live reports carry their original versions until a full refresh. Same-day season holds for the same roster remain protected during local-only refreshes.
