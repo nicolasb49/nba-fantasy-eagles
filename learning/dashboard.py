@@ -23,7 +23,7 @@ def show_learning(learning, status):
     if status:
         st.caption(f"Latest refresh {status['state']} · "
                    f"{status.get('finished_at', status['started_at'])}")
-        if status["state"] == "failed":
+        if status["state"] in ("failed", "partial"):
             with st.expander("Refresh error"):
                 st.code(status["error"])
     summary = learning.get("summary")

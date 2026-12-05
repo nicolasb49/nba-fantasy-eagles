@@ -75,6 +75,12 @@ class LeagueTests(unittest.TestCase):
         with self.assertRaisesRegex(http.SourceError, "season"):
             league.league_snapshot(2026, 7, 5, lambda *args: league_page(), {})
 
+    def test_pool_snapshot_cannot_cross_scoring_periods(self):
+        def get(url, headers):
+            return league_page() if "mRoster" in url else {"players": [], "scoringPeriodId": 999}
+        with self.assertRaisesRegex(http.SourceError, "does not match the league snapshot"):
+            league.league_snapshot(2027, 7, 5, get, {})
+
     def test_credentials(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", {}, clear=True):
             path = Path(tmp, ".env")

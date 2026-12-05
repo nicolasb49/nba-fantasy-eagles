@@ -217,12 +217,13 @@ class EvidenceTests(unittest.TestCase):
         evidence = self.fixture()
         analyzer = setup([asset(1, 1, [24] * 3), asset(2, 1, [19] * 3),
                           asset(3, 2, [22] * 3, position=5), asset(4, 2, [17] * 3, position=5)])
-        evidence.data["trades"] = {"generated_at": ISSUED, "window": {"rounds": []},
+        evidence.data["trades"] = {"generated_at": ISSUED,
+                                   "window": {"rounds": [], "short_days": 14, "long_days": 56},
                                    "players": {str(pid): row for pid, row in analyzer.players.items()}}
         with patch.object(Evidence, "analyzer", analyzer):
             result = evidence.trade(["Player 2"], ["Player 4"])[0]
-            self.assertIn("14-day +51.0", result.lines[0])
-            self.assertIn("14-day +57.0", result.lines[2])
+            self.assertIn("14-day +34.0, 56-day +51.0", result.lines[0])
+            self.assertIn("56-day +57.0", result.lines[2])
             self.assertIn("Stress and upside", result.caveat)
         with self.assertRaisesRegex(ToolError, "valuation inputs are stale"):
             evidence.trade(["Player 2"], ["Player 4"])

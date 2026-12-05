@@ -1,32 +1,24 @@
 """Generate read-only ESPN opponent previews and win-probability streaming advice."""
 import argparse
-from datetime import datetime
 from pathlib import Path
 import sqlite3
 
 from foundation.http import SourceError
-from streaming.__main__ import read_inputs, write_report
-from streaming.espn import NBA_TIME, read_matchup
+from streaming.__main__ import generate as streaming_report, load_problem, write_report
 from .espn import next_window, remaining_game_fractions
 from .planner import current_preview, upcoming_preview
 from .simulation import historical_profiles, scoreboard_replay
 
 
-def generate(args):
-    started = datetime.now(NBA_TIME)
-    matchup = read_matchup(args.season, args.league_id, args.team_id, started)
-    now = datetime.now(NBA_TIME)
-    if now.date() != started.date():
-        raise SourceError("The ESPN scoring day changed while fetching matchup inputs")
-    snapshot, pool, forecasts, events, games, forecast_at = read_inputs(args, now.date())
-    if snapshot["period"] != matchup.current_day:
-        raise SourceError("ESPN's scoring period changed. Refresh the league snapshot and forecasts")
+def generate(args, planning=None):
+    planning = planning or load_problem(args)
+    matchup, now = planning.matchup, planning.now
+    events, games = planning.events, planning.games
     partial = remaining_game_fractions(games, now)
     profiles, evaluation = historical_profiles(args.db, args.season, now,
                                                 matchup.settings["scoringSettings"])
     evaluation["scoreboard_benchmark"] = scoreboard_replay(matchup.schedule, matchup.number)
-    current, slots = current_preview(matchup, args.team_id, pool, forecasts, events, games,
-                                     profiles, partial, now)
+    current, slots = current_preview(planning, args.team_id, profiles, partial)
     next_preview = None
     upcoming_issue = None
     try:
@@ -38,8 +30,8 @@ def generate(args):
         upcoming_issue = str(exc)
     return {
         "generated_at": now.isoformat(),
-        "forecast_at": forecast_at,
-        "league_snapshot_id": snapshot["id"],
+        "forecast_at": planning.forecast_at,
+        "league_snapshot_id": planning.snapshot["id"],
         "league_id": args.league_id,
         "team_id": args.team_id,
         "current": current,
@@ -55,12 +47,17 @@ def main():
     parser.add_argument("--db", type=Path, default=Path("data/fantasy.sqlite"))
     parser.add_argument("--forecasts", type=Path, default=Path("data/forecasts"))
     parser.add_argument("--out", type=Path, default=Path("data/matchup.json"))
+    parser.add_argument("--streaming-out", type=Path, help="Also write the points plan from the same observation")
+    parser.add_argument("--valuations", type=Path, default=Path("data/trades.json"))
     parser.add_argument("--season", type=int, default=2027)
     parser.add_argument("--league-id", type=int, default=1099215579)
     parser.add_argument("--team-id", type=int, default=5)
     args = parser.parse_args()
     try:
-        report = generate(args)
+        planning = load_problem(args)
+        if args.streaming_out:
+            write_report(streaming_report(args, planning), args.streaming_out)
+        report = generate(args, planning)
         write_report(report, args.out)
     except (ValueError, KeyError, TypeError, OSError, sqlite3.Error) as exc:
         parser.error(str(exc))

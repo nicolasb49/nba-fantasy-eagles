@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -11,6 +12,7 @@ import pandas as pd
 
 from forecast.model_cache import refresh_models
 from foundation import store
+from learning.__main__ import refresh
 from learning.alerts import record_alerts, signals
 from learning.digest import DEFAULT_ZONE, daily_summary, markdown
 from learning.history import archive, connect, reconcile
@@ -130,6 +132,18 @@ class LearningHistoryTests(unittest.TestCase):
         self.assertEqual(summary["alerts"], [])
         self.assertIn("Added for Dropped", markdown(summary))
 
+    def test_digest_detects_a_newer_roster_even_on_the_same_day(self):
+        self.issue()
+        now = datetime.fromisoformat("2026-11-01T15:40:00+00:00")
+        self.assertFalse(daily_summary(self.db, now, DEFAULT_ZONE)["stale"])
+        with self.db:
+            self.db.execute("""
+                INSERT INTO league_snapshots VALUES (2,'2026-11-01T15:30:00+00:00',1,2027,5,1,'{}',?)
+            """, (json.dumps(self.scoring),))
+        summary = daily_summary(self.db, now, DEFAULT_ZONE)
+        self.assertTrue(summary["stale"])
+        self.assertIn("Last published option", markdown(summary))
+
     def test_alert_transitions_and_cooldown(self):
         self.issue()
         issued = datetime.fromisoformat(self.report["forecast_at"])
@@ -183,7 +197,8 @@ class LearningModelTests(unittest.TestCase):
         origins = [31, 38, 45]
         dataset = Mock(return_value=pd.DataFrame(
             [{"day": day, "horizon": horizon, "games": 1, "pace": 1, "target": 20., "live": False}
-             for day in origins for horizon in (7, 14) for _ in range(70)]))
+             for horizon in (7, 14) for day in (origins + [52] if horizon == 7 else origins)
+             for _ in range(70)]))
         score = Mock(return_value=(None, {"test_baseline_mae": 10., "coverage": 1.}))
         predict = lambda rows, _: rows.assign(forecast=34., uncertainty_half_width=15.)
         for day, assess in ((80, False), (60, True)):
@@ -198,6 +213,51 @@ class LearningModelTests(unittest.TestCase):
         self.assertEqual(decision["status"], "promoted")
         self.assertEqual(bundle["version"], now.isoformat())
         self.assertEqual(bundle["last_tested_origin"], 45)
+        self.assertEqual([row["rows"] for row in decision["comparison"].values()], [210, 210])
+
+
+class IntegratedRefreshTests(unittest.TestCase):
+    def test_stages_both_plans_together_and_keeps_mismatched_artifacts_out(self):
+        with TemporaryDirectory() as work:
+            folder = Path(work)
+            with store.connect(folder / "fantasy.sqlite") as db:
+                db.execute("""
+                    INSERT INTO league_snapshots VALUES (1,'2026-11-01T13:00:00+00:00',1,2027,5,1,'{}','{}')
+                """)
+            db.close()
+            previous = folder / "matchup.json"
+            previous.write_text("previous")
+            stamp = "2026-11-01T13:01:00+00:00"
+            identity = {"forecast_at": stamp, "league_snapshot_id": 1}
+            report = {**identity, "league": {"league_id": 1, "team_id": 5, "season": 2027}}
+            calls = []
+
+            def produce(module, *args):
+                calls.append(module)
+                if module == "foundation":
+                    return
+                path = Path(args[args.index("--out") + 1])
+                if module == "forecast":
+                    path.mkdir()
+                    (path / "players.csv").write_text("staged")
+                elif module == "recommendations":
+                    path.write_text(json.dumps(report))
+                elif module == "matchup":
+                    Path(args[args.index("--streaming-out") + 1]).write_text(json.dumps(identity))
+                    path.write_text(json.dumps({**identity, "forecast_at": "old"}))
+                else:
+                    path.write_text(json.dumps(identity))
+
+            args = SimpleNamespace(data_dir=folder, skip_sync=False, assess_retraining=False, reports=False)
+            with (patch("learning.__main__.run_step", side_effect=produce),
+                  patch("learning.__main__.archive") as archive_run,
+                  patch("learning.__main__.markdown", return_value="digest")):
+                errors = refresh(args)
+            self.assertEqual(calls, ["foundation", "forecast", "trades", "recommendations", "matchup"])
+            archive_run.assert_called_once()
+            self.assertEqual(previous.read_text(), "previous")
+            self.assertEqual(json.loads((folder / "streaming.json").read_text()), identity)
+            self.assertIn("matchup.json was held back", errors[0])
 
 
 if __name__ == "__main__":

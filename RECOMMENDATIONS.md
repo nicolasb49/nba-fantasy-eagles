@@ -21,7 +21,7 @@ Rankings use the injury- and rotation-adjusted forecasts. A candidate tagged as 
 
 The report lists the five lowest 14-day roster projections and protects players with a missing projection or a forecast flagged for injury review. Available players flagged for injury review are watchlist-only. Holds can include next-game play probabilities and observed absence or return evidence. Risk context includes player-level 80% forecast intervals, sample size, trend, eligibility and injury status. Those intervals quantify uncertainty for each individual projection.
 
-Current acquisition settings and lineup-lock settings are copied from the league snapshot. The current snapshot reports traditional waivers, a Sunday 08:00 waiver process, 24-hour waiver period, per-game lineup locks and the raw matchup acquisition-limit value. ESPN's position-limit values are preserved as raw slot IDs rather than guessed. Current used/remaining acquisitions are not stored, so the report cannot confirm transaction capacity or waiver priority.
+Replacement screening checks primary-position limits, snapshot locks and IR eligibility. Current acquisition settings and lineup-lock settings are copied from the league snapshot. The current snapshot reports traditional waivers, a Sunday 08:00 waiver process, 24-hour waiver period, per-game lineup locks and the raw matchup acquisition-limit value. ESPN's position-limit values are preserved as raw slot IDs rather than guessed. Current used/remaining acquisitions are not stored, so the report cannot confirm transaction capacity or waiver priority.
 
 ## Backtest and limitations
 
@@ -31,7 +31,7 @@ The [continuous learning ledger](LEARNING.md#what-is-measured) compares each new
 
 ## Multi-day streaming planner
 
-Open **Streaming** and click **Refresh and recalculate streaming** to fetch new ESPN roster, schedule, injury and waiver inputs and rebuild the rest-of-matchup plan. The tab shows the live acquisition budget, daily Add/Drop pairs, estimated usable points, alternatives and the expected lineup for each scoring day. The planner uses authenticated ESPN reads and writes a local advisory report.
+Use **Refresh all analysis** in the dashboard to fetch ESPN roster, schedule, injury and waiver inputs and rebuild the rest-of-matchup plan. The **Streaming** view shows the live acquisition budget, daily Add/Drop pairs, estimated usable points, alternatives and the expected lineup for each scoring day. The planner uses authenticated ESPN reads and writes a local advisory report.
 
 ```sh
 python -m foundation all
@@ -66,7 +66,7 @@ Both add plans paired the acquisition with Klay Thompson. The primary projection
 
 ## Matchup intelligence
 
-The **Matchup** tab reads the current ESPN score, opponent roster, scoring-period boundaries and next published opponent. The current view compares each legal streaming plan's final score distribution and chances of a win, tie or loss. The upcoming view shows a fixed-roster preview with the opponent's projected starters, injury designations, recent results and open slots by day. Opponent odds are estimated from their best eligible lineup using rostered players. Late adds, lineup changes and injury news can change the result.
+The **Matchup** view reads the current ESPN score, opponent roster, scoring-period boundaries and next published opponent. The current view compares each legal streaming plan's final score distribution and chances of a win, tie or loss. The upcoming view shows a fixed-roster preview with the opponent's projected starters, injury designations, recent results and open slots by day. Opponent odds are estimated from their best eligible lineup using rostered players. Late adds, lineup changes and injury news can change the result.
 
 ```sh
 python -m foundation all
@@ -74,7 +74,7 @@ python -m forecast
 python -m matchup
 ```
 
-The command writes `data/matchup.json`. **Refresh matchup analysis** updates ESPN inputs and rebuilds the projections and recommendation. The CLI uses authenticated ESPN reads. [ESPN head-to-head scoring rules](https://support.espn.com/hc/en-us/articles/4669578914324-Scoring-Format)
+The command writes `data/matchup.json`. **Refresh all analysis** rebuilds this report from the same observation as Streaming. The CLI uses authenticated ESPN reads. [ESPN head-to-head scoring rules](https://support.espn.com/hc/en-us/articles/4669578914324-Scoring-Format)
 
 ### Simulation and optimization
 
@@ -97,7 +97,7 @@ The held-out NBA appearance check covered 4,347 games. An 80% interval using the
 
 ## Trade intelligence and player valuation
 
-The **Trades** tab values all ESPN fantasy rosters and the local free-agent and waiver pool. Filter the valuation table by team and signal, or load a suggested package into the analyzer. The analyzer accepts any selection from the two ESPN rosters and shows projected usable points, risk scenarios, position fit, required cuts and conditional free-agent pickups for each team. **Refresh trade analysis** updates ESPN inputs and regenerates the player values and packages. Offers and roster moves are performed manually in ESPN.
+The **Trades** view values all ESPN fantasy rosters and the local free-agent and waiver pool. Filter the valuation table by team and signal, or load a suggested package into the analyzer. The analyzer accepts any selection from the two ESPN rosters and shows projected usable points, risk scenarios, position fit, required cuts and conditional free-agent pickups for each team. **Refresh all analysis** updates the player values and packages. Offers and roster moves are performed manually in ESPN.
 
 ```sh
 python -m foundation all
@@ -125,7 +125,7 @@ On December 4, 2026, the live run had projections for 481 players, including 149
 
 ## Rest-of-season and playoff strategy
 
-Open **Season strategy** for the ESPN playoff calendar, projected team and player points, positional depth, priority holds, free-agent targets and trade options. **Refresh season strategy** refreshes the schedule and projections and rebuilds the linked reports. To run locally, sync ESPN and NBA data, run `python -m forecast` and then `python -m trades` before rebuilding recommendations and streaming plans.
+Open **Season strategy** for the ESPN playoff calendar, projected team and player points, positional depth, priority holds, free-agent targets and trade options. **Refresh all analysis** updates the schedule, projections and linked reports. Run `python -m learning` for the same workflow from the command line.
 
 ### Calendar and schedule fit
 

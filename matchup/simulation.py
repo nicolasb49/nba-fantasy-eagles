@@ -96,6 +96,8 @@ def scoreboard_replay(schedule, current_number):
         remaining = sum(h[day] - a[day] for day in days[4:])
         rounds.setdefault(week, []).append((through_four, remaining, pair["winner"] == "HOME"))
     errors = []
+    leader_errors = []
+    even_errors = []
     residuals = []
     for week in sorted(rounds):
         if len(residuals) >= 10:
@@ -103,9 +105,14 @@ def scoreboard_replay(schedule, current_number):
             for margin, _, won in rounds[week]:
                 probability = ((prior + margin > 0).sum() + 1) / (len(prior) + 2)
                 errors.append(float((probability - won) ** 2))
+                leader_probability = .5 if margin == 0 else float(margin > 0)
+                leader_errors.append((leader_probability - won) ** 2)
+                even_errors.append((.5 - won) ** 2)
         residuals.extend(remaining for _, remaining, _ in rounds[week])
     return {"matches": len(errors),
-            "brier": float(np.mean(errors)) if errors else None}
+            "brier": float(np.mean(errors)) if errors else None,
+            "leader_brier": float(np.mean(leader_errors)) if errors else None,
+            "even_brier": float(np.mean(even_errors)) if errors else None}
 
 
 def simulation_draws(projections, profiles, quantum, count, seed):

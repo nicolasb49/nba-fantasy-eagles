@@ -8,7 +8,7 @@ import joblib
 import sklearn
 
 
-CACHE_FORMAT = 1
+CACHE_FORMAT = 2
 COOLDOWN_DAYS = 21
 TEST_ORIGINS = 3
 MIN_TEST_ROWS = 200
@@ -47,14 +47,24 @@ def refresh_models(active, today, now, assess, dataset, evaluate, predict, oppor
         return active, active["decision"]
 
     rows = dataset()
+    if rows.empty or set(rows.horizon) != {7, 14}:
+        raise ValueError("Both horizons need historical observations before fitting the model")
     past = rows[~rows.live]
-    common = set.intersection(*(set(group.day) for _, group in past.groupby("horizon")))
+    origins = {horizon: set(group.day) for horizon, group in past.groupby("horizon")}
+    common = origins.get(7, set()) & origins.get(14, set())
+    if not common:
+        raise ValueError("Both horizons need mature historical forecast dates")
+    tested_through = max(past.day)
     test_start = None
     if active:
         fresh = sorted(day for day in common if day > active["last_tested_origin"])
         if len(fresh) < TEST_ORIGINS:
             return active, {"status": "waiting for fresh holdout origins", "origins": len(fresh)}
         test_start = fresh[-TEST_ORIGINS]
+        # Compare the same mature dates for both horizons and avoid reusing a shorter-horizon holdout.
+        holdout = set(fresh[-TEST_ORIGINS:])
+        rows = rows[rows.live | rows.day.lt(test_start) | rows.day.isin(holdout)]
+        tested_through = max(holdout)
 
     configurations, evaluation, comparison = {}, {}, {}
     for horizon, group in rows.groupby("horizon"):
@@ -91,5 +101,5 @@ def refresh_models(active, today, now, assess, dataset, evaluate, predict, oppor
                 "comparison": comparison}
     bundle = (dict(version=now.isoformat(), models=configurations, evaluation=evaluation)
               if promoted else dict(active))
-    bundle.update(last_assessed=today, last_tested_origin=max(common), decision=decision)
+    bundle.update(last_assessed=today, last_tested_origin=int(tested_through), decision=decision)
     return bundle, decision

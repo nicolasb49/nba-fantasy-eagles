@@ -7,7 +7,14 @@ from zoneinfo import ZoneInfo
 def daily_summary(db, now, zone):
     today = now.astimezone(zone).date()
     latest = db.execute("""
-        SELECT r.forecast_at, r.recommendations_json, r.assessment_json, r.signals_json, s.observed_at
+        SELECT r.forecast_at, r.recommendations_json, r.assessment_json, r.signals_json, s.observed_at,
+               EXISTS(SELECT 1 FROM league_snapshots newer
+                      WHERE newer.season=s.season AND newer.league_id=s.league_id AND newer.team_id=s.team_id
+                        AND newer.id>s.id) AS newer_roster,
+               EXISTS(SELECT 1 FROM injury_snapshots i
+                      WHERE i.season=s.season AND julianday(i.observed_at)>julianday(r.forecast_at))
+               OR EXISTS(SELECT 1 FROM schedule_sync g
+                         WHERE g.season=s.season AND julianday(g.fetched_at)>julianday(r.forecast_at)) AS newer_source
         FROM learning_runs r JOIN league_snapshots s ON s.id=r.league_snapshot_id
         ORDER BY r.id DESC LIMIT 1
     """).fetchone()
@@ -21,7 +28,8 @@ def daily_summary(db, now, zone):
     """, (datetime.combine(today, time.min, tzinfo=zone).isoformat(),)))
     return {
         "date": today.isoformat(), "timezone": str(zone), "forecast_at": latest["forecast_at"],
-        "stale": (now - datetime.fromisoformat(latest["observed_at"]) > timedelta(hours=3)
+        "stale": (latest["newer_roster"] or latest["newer_source"]
+                  or now - datetime.fromisoformat(latest["observed_at"]) > timedelta(hours=3)
                   or datetime.fromisoformat(latest["forecast_at"]).astimezone(zone).date() < today),
         "top": next(iter(report["summary"]["recommendations"]), None),
         "watch": report["summary"]["watchlist"][:3],
@@ -38,7 +46,8 @@ def markdown(summary):
         lines.append("The forecast or its ESPN roster snapshot is stale. Refresh before acting.")
     top = summary["top"]
     if top:
-        lines.extend(["", f"- **Consider** {top['player']} for {top['replaces']} "
+        action = "Last published option" if summary["stale"] else "Consider"
+        lines.extend(["", f"- **{action}** {top['player']} for {top['replaces']} "
                       f"({top['expected_gain_7d']:+.1f} points in 7 days, "
                       f"{top['expected_gain_14d']:+.1f} in 14 days)."])
     else:

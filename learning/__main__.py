@@ -78,28 +78,44 @@ def refresh(args):
             run_step("recommendations", *report_args, "--out", recommendations,
                      "--valuations", valuations)
             report = json.loads(recommendations.read_text())
+            if not args.skip_sync or args.reports:
+                try:
+                    run_step("matchup", *report_args, "--valuations", valuations,
+                             "--streaming-out", stage / "streaming.json", "--out", stage / "matchup.json")
+                except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+                    errors.append(str(exc))
+
+            latest = db.execute("""
+                SELECT id FROM league_snapshots
+                WHERE league_id=? AND team_id=? AND season=?
+                ORDER BY observed_at DESC, id DESC LIMIT 1
+            """, tuple(report["league"][key] for key in ("league_id", "team_id", "season"))).fetchone()
+            if latest is None or latest["id"] != report["league_snapshot_id"]:
+                raise ValueError("The roster snapshot changed during the refresh. Run the refresh again.")
+            version = (report["forecast_at"], report["league_snapshot_id"])
+            artifacts = [recommendations]
+            for name in ("trades.json", "streaming.json", "matchup.json"):
+                artifact = stage / name
+                if not artifact.is_file():
+                    continue
+                try:
+                    contents = json.loads(artifact.read_text())
+                    if (contents["forecast_at"], contents["league_snapshot_id"]) != version:
+                        raise ValueError("report belongs to a different forecast or league snapshot")
+                except (ValueError, KeyError, TypeError) as exc:
+                    errors.append(f"{name} was held back: {exc}")
+                    continue
+                artifacts.append(artifact)
             archive(db, forecasts, report)
             published.mkdir(exist_ok=True)
             for path in forecasts.iterdir():
                 path.replace(published / path.name)
-            recommendations.replace(folder / recommendations.name)
-            if valuations.parent == stage:
-                valuations.replace(folder / valuations.name)
-                valuations = folder / valuations.name
+            for artifact in artifacts:
+                artifact.replace(folder / artifact.name)
             summary = daily_summary(db, datetime.now(DEFAULT_ZONE), DEFAULT_ZONE)
             atomic_text(folder / "daily-summary.md", markdown(summary))
             print(markdown(summary), flush=True)
-            if args.reports:
-                for module in ("streaming", "matchup"):
-                    extra = ["--valuations", valuations] if module == "streaming" else []
-                    try:
-                        run_step(module, *db_arg, "--forecasts", published,
-                                 "--out", folder / f"{module}.json", *extra)
-                    except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
-                        errors.append(str(exc))
-            if errors:
-                details = "\n".join(errors)
-                raise ValueError(f"Core forecasts and advice were published. Extra reports failed:\n{details}")
+            return errors
 
 
 def launch_agent(folder):
@@ -123,7 +139,8 @@ def main():
     parser.add_argument("--skip-sync", action="store_true", help="Forecast from existing observations")
     parser.add_argument("--assess-retraining", action="store_true",
                         help="Request a challenger assessment when fresh outcomes support it")
-    parser.add_argument("--reports", action="store_true", help="Also generate streaming and matchup reports")
+    parser.add_argument("--reports", action="store_true",
+                        help="Generate the live planning reports even with --skip-sync")
     args = parser.parse_args()
     args.data_dir = args.data_dir.expanduser().resolve()
     if args.action == "launch-agent":
@@ -142,8 +159,14 @@ def main():
         atomic_text(status_file, json.dumps({**status, "state": "running"}) + "\n")
         exit_code = 0
         try:
-            refresh(args)
-            status["state"] = "completed"
+            errors = refresh(args)
+            if errors:
+                message = "Forecasts and advice were published. Some reports were unavailable:\n" + "\n".join(errors)
+                status.update(state="partial", error=message)
+                print(message, file=sys.stderr)
+                exit_code = 2
+            else:
+                status["state"] = "completed"
         except (ValueError, KeyError, TypeError, OSError, sqlite3.Error, subprocess.TimeoutExpired) as exc:
             status.update(state="failed", error=str(exc))
             print(str(exc), file=sys.stderr)

@@ -15,6 +15,15 @@ class LeagueSnapshot:
     stream_players: list[tuple] = field(default_factory=list)
 
 
+def primary_position_caps(roster_settings):
+    return {int(position): int(count) for position, count in roster_settings.get("positionLimits", {}).items()
+            if int(count) >= 0}
+
+
+def healthy_on_ir(slot, injury_status):
+    return slot == 13 and str(injury_status).upper() in {"ACTIVE", "HEALTHY", "NORMAL"}
+
+
 def league_snapshot(season, league_id, team_id, get=fetch, headers=None, page_size=100):
     url = f"{FANTASY}/seasons/{season}/segments/0/leagues/{league_id}"
     headers = fantasy_cookie() if headers is None else headers
@@ -67,6 +76,9 @@ def league_snapshot(season, league_id, team_id, get=fetch, headers=None, page_si
                                "sortPercOwned": {"sortPriority": 1, "sortAsc": False}}}
         page = get(url + f"?view=kona_player_info&scoringPeriodId={period}",
                    {**headers, "x-fantasy-filter": json.dumps(filters)})
+        if (page.get("scoringPeriodId", period) != period or page.get("id", league_id) != league_id
+                or page.get("seasonId", season) != season):
+            raise SourceError("Fantasy player-pool page does not match the league snapshot")
         batch = page["players"]
         for entry in batch:
             if entry["status"] not in ("FREEAGENT", "WAIVERS"):

@@ -35,9 +35,7 @@ def _schedule_view(report):
                f"The latest published NBA game date is {schedule['nba_end']}.")
 
 
-def show_season(report, stale, refresh):
-    if st.button("Refresh season strategy", key="refresh_season"):
-        refresh()
+def show_season(report, stale):
     calendar = report.get("calendar")
     if not calendar:
         st.info("Refresh to build rest-of-season projections and verify your ESPN playoff calendar.")

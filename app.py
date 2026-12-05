@@ -15,7 +15,8 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from analyst.dashboard import show_analyst
-from dashboard import combine_forecasts, league_rosters, player_history
+from dashboard import (combine_forecasts, forecast_version, inputs_stale, league_rosters, player_history,
+                       report_version)
 from learning.dashboard import read_learning, show_learning
 from season_strategy.dashboard import show_season
 from trades.dashboard import show_trades
@@ -35,6 +36,9 @@ LEARNING_STATUS_PATH = DATA_DIR / "learning-status.json"
 LEAGUE_ID = 1099215579
 TEAM_ID = 5
 SEASON = 2027
+VIEWS = ("Daily summary", "Roster overview", "League teams", "Player analysis", "Add / Drop",
+         "Streaming", "Matchup", "Trades", "Season strategy", "Emerging players", "Backtest & trends",
+         "Fantasy Analyst")
 
 st.set_page_config(page_title="NBA Fantasy Eagles", layout="wide")
 
@@ -59,6 +63,7 @@ def _load_data(signature):
         return None
     with closing(sqlite3.connect(DB_PATH.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         db.row_factory = sqlite3.Row
+        db.execute("BEGIN")
         snapshot = db.execute("""
             SELECT id, observed_at, league_id, season, team_id, period,
                    settings_json, scoring_json
@@ -79,37 +84,74 @@ def _load_data(signature):
             """, (SEASON,)).fetchone()
         schedule_fetched = db.execute("SELECT fetched_at FROM schedule_sync WHERE season=?",
                                       (SEASON,)).fetchone()
-    forecasts = pd.read_csv(FORECAST_PATH) if FORECAST_PATH.is_file() else pd.DataFrame()
-    evaluation = json.loads(EVALUATION_PATH.read_text()) if EVALUATION_PATH.is_file() else {}
-    recommendations = (
-        json.loads(RECOMMENDATION_PATH.read_text()) if RECOMMENDATION_PATH.is_file() else {})
-    streaming = json.loads(STREAMING_PATH.read_text()) if STREAMING_PATH.is_file() else {}
-    matchup = json.loads(MATCHUP_PATH.read_text()) if MATCHUP_PATH.is_file() else {}
-    trades = json.loads(TRADES_PATH.read_text()) if TRADES_PATH.is_file() else {}
+    errors = []
+    now = datetime.now(ZoneInfo("America/New_York"))
+    sources = tuple(stamp[0] if stamp else None for stamp in (latest_injury, schedule_fetched))
+    forecasts, version = pd.DataFrame(), None
+    if FORECAST_PATH.is_file():
+        try:
+            frame = pd.read_csv(FORECAST_PATH)
+            if frame.duplicated(["player_id", "horizon"]).any():
+                raise ValueError("duplicate player and horizon")
+            version = forecast_version(frame)
+            forecasts = frame
+        except (OSError, ValueError, KeyError, TypeError):
+            errors.append("Forecast rows are incomplete or belong to different runs.")
+    forecast_stale = inputs_stale(version, snapshot["id"], now, sources)
 
-    def stale(report, path):
-        return bool(report and (
-            report["league_snapshot_id"] != snapshot["id"]
-            or FORECAST_PATH.is_file() and FORECAST_PATH.stat().st_mtime_ns > path.stat().st_mtime_ns
-            or any(datetime.fromisoformat(stamp[0]) > datetime.fromisoformat(report["forecast_at"])
-                   for stamp in (latest_injury, schedule_fetched) if stamp)))
+    def json_report(path, *fields, historical=False):
+        if not path.is_file():
+            return {}, False
+        try:
+            report = json.loads(path.read_text())
+            if not isinstance(report, dict) or set(fields) - report.keys():
+                raise ValueError("Missing report fields")
+            if historical:
+                # Legacy evaluation files lacked an issuance stamp.
+                if "forecast_at" in report and report_version(report) != version:
+                    raise ValueError("Evaluation comes from a different forecast")
+                return report, False
+            issued = report_version(report)
+            return report, forecast_stale or issued != version
+        except (OSError, ValueError, KeyError, TypeError):
+            errors.append(f"{path.stem.capitalize()} report is unreadable or incomplete.")
+            return {}, False
+
+    evaluation, _ = json_report(EVALUATION_PATH, "7", "14", historical=True)
+    recommendations, recommendation_stale = json_report(RECOMMENDATION_PATH, "summary", "league")
+    streaming, streaming_stale = json_report(STREAMING_PATH, "generated_at", "plans", "acquisitions")
+    matchup, matchup_stale = json_report(MATCHUP_PATH, "generated_at", "current")
+    trades, trades_stale = json_report(TRADES_PATH, "generated_at", "players", "window", "season_strategy")
+    watch = pd.DataFrame()
+    if INJURY_WATCH_PATH.is_file():
+        try:
+            frame = pd.read_csv(INJURY_WATCH_PATH)
+            if "forecast_at" in frame and not frame.empty and forecast_version(frame) != version:
+                raise ValueError("Injury watch comes from a different forecast")
+            watch = frame
+        except (OSError, ValueError, KeyError, TypeError):
+            errors.append("The injury watch could not be matched to the forecast.")
     return {
         "snapshot": dict(snapshot),
-        "players": combine_forecasts(players, forecasts),
+        "players": combine_forecasts(players, forecasts if not forecast_stale else forecasts.iloc[:0]),
         "fantasy_teams": fantasy_teams,
         "fantasy_rosters": fantasy_rosters,
         "forecasts": forecasts,
-        "injury_watch": pd.read_csv(INJURY_WATCH_PATH) if INJURY_WATCH_PATH.is_file() else pd.DataFrame(),
+        "injury_watch": watch,
         "evaluation": evaluation,
         "recommendations": recommendations,
+        "recommendations_stale": recommendation_stale,
         "streaming": streaming,
-        "streaming_stale": stale(streaming, STREAMING_PATH),
+        "streaming_stale": streaming_stale,
         "matchup": matchup,
-        "matchup_stale": stale(matchup, MATCHUP_PATH),
+        "matchup_stale": matchup_stale,
         "trades": trades,
-        "trades_stale": stale(trades, TRADES_PATH),
-        "latest_injury_at": latest_injury[0] if latest_injury else None,
-        "schedule_fetched_at": schedule_fetched[0] if schedule_fetched else None,
+        "trades_stale": trades_stale,
+        "forecast_stale": forecast_stale,
+        "forecast_at": version[0] if version else None,
+        "latest_injury_at": sources[0],
+        "schedule_fetched_at": sources[1],
+        "report_errors": errors,
     }
 
 
@@ -127,73 +169,25 @@ def _daily_summary():
     show_learning(learning, status)
 
 
-def _run_commands(commands, title):
-    with st.status(title, expanded=True) as status:
-        for label, command in commands:
-            status.write(label)
-            try:
-                result = subprocess.run(
-                    command, cwd=ROOT, capture_output=True, text=True, timeout=3600, check=False)
-            except subprocess.TimeoutExpired:
-                status.update(label=f"{label} timed out", state="error")
-                st.error(f"{label} exceeded the one-hour safety limit.")
-                return False
-            except OSError as exc:
-                status.update(label=f"{label} could not start", state="error")
-                st.error(f"Could not run {label}: {exc}")
-                return False
-            if result.returncode:
-                status.update(label=f"{label} failed", state="error")
-                st.error(f"{label} exited with status {result.returncode}.")
-                details = "\n".join(part for part in (result.stdout, result.stderr) if part.strip())
-                if details:
-                    st.code(details[-12000:])
-                return False
-            status.write(f"Completed: {label}")
-        status.update(label="Dashboard data is up to date", state="complete")
-    return True
-
-
-def _learning_command(label, *options):
-    return label, [sys.executable, "-m", "learning", "--data-dir", str(DATA_DIR), *options]
-
-
-def _refresh_all():
-    commands = [_learning_command("Sync ESPN, update forecasts and evaluate outcomes", "--reports")]
-    if _run_commands(commands, "Refreshing data and predictions"):
-        st.cache_data.clear()
-        st.rerun()
-
-
-def _refresh_trades():
-    commands = [_learning_command("Sync ESPN and update forecasts, valuations and season strategy")]
-    if _run_commands(commands, "Refreshing trade analysis"):
-        st.cache_data.clear()
-        st.rerun()
-
-
-def _refresh_predictions():
-    commands = [_learning_command("Update forecasts, advice and outcomes", "--skip-sync")]
-    if _run_commands(commands, "Updating predictions"):
-        st.cache_data.clear()
-        st.rerun()
-
-
-def _refresh_league_rosters():
-    command = [sys.executable, "-m", "foundation", "league", "--db", str(DB_PATH),
-               "--season", str(SEASON), "--league-id", str(LEAGUE_ID), "--team-id", str(TEAM_ID)]
-    if _run_commands([("Sync ESPN fantasy league", command)], "Refreshing league rosters"):
-        st.cache_data.clear()
-        st.session_state["league_refresh_success"] = True
-        st.rerun()
+def _refresh(*options):
+    command = [sys.executable, "-m", "learning", "--data-dir", str(DATA_DIR), *options]
+    with st.status("Updating fantasy analysis", expanded=True) as status:
+        try:
+            result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=3600)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            status.update(label="Refresh interrupted", state="error")
+            st.error(str(exc))
+            return
+        if result.returncode not in (0, 2):
+            status.update(label="Refresh failed", state="error")
+            details = result.stderr or result.stdout
+            st.code(details[-12000:])
+            return
+    _load_data.clear()
+    st.rerun()
 
 
 def _league_teams(data):
-    if st.session_state.pop("league_refresh_success", False):
-        st.success("League rosters refreshed from ESPN.")
-    if st.button("Refresh league rosters", key="refresh_league_tab"):
-        _refresh_league_rosters()
-
     teams, rosters = data["fantasy_teams"], data["fantasy_rosters"]
     if teams.empty:
         st.info("Refresh league rosters to load every fantasy team and its players.")
@@ -245,8 +239,6 @@ def _action_labels(row):
 
 
 def _streaming(data):
-    if st.button("Refresh and recalculate streaming", key="refresh_streaming"):
-        _refresh_all()
     report = data["streaming"]
     if not report:
         st.info("Refresh to retrieve the live acquisition budget and plan the rest of the matchup.")
@@ -323,8 +315,6 @@ def _opponent_details(report):
 
 
 def _matchup(data):
-    if st.button("Refresh matchup analysis", key="refresh_matchup"):
-        _refresh_all()
     report = data["matchup"]
     if not report:
         st.info("Refresh to retrieve the ESPN score and compare simulated matchup strategies.")
@@ -422,6 +412,9 @@ def _matchup(data):
         if replay.get("matches"):
             st.write(f"Separate score-only benchmark on {replay['matches']} completed ESPN matchups "
                      f"had a Brier score of {replay['brier']:.3f}.")
+            if replay.get("leader_brier") is not None:
+                st.caption(f"Same-match baselines · four-day leader {replay['leader_brier']:.3f} "
+                           f"· 50/50 forecast {replay['even_brier']:.3f}.")
         st.caption("Historical opponent rosters and injuries are insufficient to calibrate the full win model.")
 
 
@@ -448,29 +441,20 @@ def _player_table(frame, horizons=True):
     st.dataframe(shown, hide_index=True, width="stretch")
 
 
-def _available_horizons(data):
-    frame = data["players"].copy()
-    return frame.loc[frame["status"].isin(("FREEAGENT", "WAIVERS"))]
-
-
 st.title("NBA Fantasy Eagles")
-st.caption("Local decision support for league 1099215579 | team 5 | 2026/27")
+st.caption("Version 2.0 · Local analytics for the 2026/27 season")
 
 with st.sidebar:
-    st.subheader("Daily update")
-    st.caption("Run a refresh now or view the latest scheduled run in Daily summary.")
-    if st.button("Sync data + update everything", type="primary", width="stretch"):
-        _refresh_all()
-    if st.button("Update forecasts only", width="stretch"):
-        _refresh_predictions()
+    view = st.selectbox("Dashboard view", VIEWS, key="dashboard_view")
+    if st.button("Refresh all analysis", type="primary", width="stretch"):
+        _refresh()
+    if st.button("Forecast from local data", width="stretch"):
+        _refresh("--skip-sync")
     st.divider()
-    st.caption("This app reads your local database and never submits fantasy transactions.")
 
 if not DB_PATH.is_file():
     st.info("No local database yet. Configure `.env` with your ESPN cookies, then sync data.")
-    if st.button("Refresh league rosters", key="refresh_league_setup"):
-        _refresh_league_rosters()
-    st.code("python3 -m foundation all\nstreamlit run app.py --server.address 127.0.0.1")
+    st.code("python -m learning\nstreamlit run app.py --server.address 127.0.0.1")
     st.stop()
 
 try:
@@ -481,55 +465,46 @@ except (OSError, sqlite3.Error, ValueError, KeyError) as exc:
 
 if not data or data.get("snapshot") is None:
     st.warning("No matching league snapshot. Use the sidebar to sync the configured league.")
-    if st.button("Refresh league rosters", key="refresh_league_setup"):
-        _refresh_league_rosters()
     st.stop()
 
 snapshot = data["snapshot"]
 players = data["players"]
-roster = players.loc[players["status"] == "ROSTER"].copy()
-available = _available_horizons(data)
-today = datetime.now(ZoneInfo("America/New_York")).date().isoformat()
-forecast_date = (
-    str(data["forecasts"]["as_of_date"].dropna().max())
-    if not data["forecasts"].empty and "as_of_date" in data["forecasts"] else None)
-recommendation_snapshot = data["recommendations"].get("league", {}).get("snapshot_observed_at")
-recommendation_stale = (
-    data["recommendations"].get("as_of_date") not in (today, None)
-    or (recommendation_snapshot is not None
-        and recommendation_snapshot != snapshot["observed_at"]))
+recommendation_stale = data["recommendations_stale"]
 
 with st.sidebar:
-    st.divider()
-    st.caption(f"League snapshot: {snapshot['observed_at']}")
-    st.caption(f"Forecast date: {forecast_date or 'not generated'}")
-    st.caption(f"Injury feed: {data['latest_injury_at'] or 'not available'}")
-    if forecast_date and forecast_date != today:
-        st.warning("Forecasts are not from today. Update forecasts before acting.")
-    if recommendation_stale:
-        st.warning("Recommendations do not match today's date or latest roster snapshot.")
+    local = ZoneInfo("Europe/Berlin")
+    roster_at = datetime.fromisoformat(snapshot["observed_at"]).astimezone(local)
+    st.caption(f"ESPN roster · {roster_at:%d %b %H:%M %Z}")
+    issued = data["forecast_at"]
+    if issued:
+        st.caption(f"Forecast issued · {issued.astimezone(local):%d %b %H:%M %Z}")
+        if data["forecast_stale"]:
+            st.warning("Forecast inputs have changed or aged. Refresh to see current projections.")
+    else:
+        st.caption("Forecasts pending")
+    if data["report_errors"]:
+        with st.expander("Report issues"):
+            for message in data["report_errors"]:
+                st.write(message)
 
-learning_tab, analyst_tab, roster_tab, league_tab, moves_tab, streaming_tab, matchup_tab, trades_tab, season_tab, emerging_tab, player_tab, backtest_tab = st.tabs([
-    "Daily summary", "Fantasy Analyst", "Roster overview", "League teams", "Add / Drop", "Streaming", "Matchup", "Trades", "Season strategy", "Emerging players",
-    "Player analysis", "Backtest & trends"])
-
-with learning_tab:
+if view == "Daily summary":
     _daily_summary()
 
-with analyst_tab:
+if view == "Fantasy Analyst":
     show_analyst(data, DB_PATH, FORECAST_DIR)
 
-with roster_tab:
+if view == "Roster overview":
     st.subheader("Current roster")
-    roster_7 = (pd.to_numeric(roster["points_7d"], errors="coerce").sum()
-                if "points_7d" in roster else 0)
-    roster_14 = (pd.to_numeric(roster["points_14d"], errors="coerce").sum()
-                 if "points_14d" in roster else 0)
+    roster = players.loc[players["status"] == "ROSTER"]
+    roster_7 = roster["points_7d"].sum(min_count=1) if "points_7d" in roster else None
+    roster_14 = roster["points_14d"].sum(min_count=1) if "points_14d" in roster else None
     left, middle, right = st.columns(3)
     left.metric("Rostered players", len(roster))
-    middle.metric("Projected roster points - 7 days", _number(roster_7, 0))
-    right.metric("Projected roster points - 14 days", _number(roster_14, 0))
-    st.caption("Totals sum individual player projections and do not account for lineup-slot limits.")
+    middle.metric("Projected roster points · 7 days", _number(roster_7, 0))
+    right.metric("Projected roster points · 14 days", _number(roster_14, 0))
+    if "points_14d" in roster:
+        st.caption(f"Individual totals cover {roster['points_14d'].count()} of {len(roster)} players. "
+                   "See Streaming for projections that apply lineup limits.")
     if roster.empty:
         st.info("The latest snapshot contains no roster players.")
     else:
@@ -550,22 +525,26 @@ with roster_tab:
     else:
         st.info("No current recommendation report. Update forecasts to generate one.")
 
-with league_tab:
+if view == "League teams":
     _league_teams(data)
 
-with moves_tab:
+if view == "Add / Drop":
     st.subheader("Ranked replacement options")
     report = data["recommendations"]
     if recommendation_stale:
         st.warning("Recommendation report is stale. Rebuild it before acting.")
+    if report.get("league_constraints", {}).get("acquisition_blocked_by_ir"):
+        st.warning("ESPN requires an eligible player in each occupied IR slot before adding.")
     summary = report.get("summary", {})
     primary = summary.get("recommendations", [])
     if primary:
         best = primary[0]
-        st.success(f"Top option: Add **{best['player']}** ({best['availability']}) / "
-                   f"drop **{best['replaces']}** - "
-                   f"{best['expected_gain_7d']:+.1f} pts/7d, "
-                   f"{best['expected_gain_14d']:+.1f} pts/14d.")
+        message = (f"Add **{best['player']}** ({best['availability']}) for **{best['replaces']}** "
+                   f"· {best['expected_gain_7d']:+.1f} pts/7d · {best['expected_gain_14d']:+.1f} pts/14d.")
+        if recommendation_stale:
+            st.info(f"Last published option · {message}")
+        else:
+            st.success(message)
         st.write(best["reason"])
         if "season_gain" in best:
             st.caption(f"Projected season lineup impact {best['season_gain']:+.1f} pts "
@@ -578,8 +557,10 @@ with moves_tab:
                    f"points per game")
         for risk in best.get("risks", []):
             st.warning(risk)
-    else:
+    elif report:
         st.info("No Add/Drop pair currently clears the benefit and eligibility checks.")
+    else:
+        st.info("Refresh all analysis to generate add/drop recommendations.")
     ranked = summary.get("ranked_adds", [])
     if ranked:
         st.markdown("**Ranked alternatives** - choose at most one; these are not simultaneous moves.")
@@ -633,20 +614,21 @@ with moves_tab:
     if backtest_limit:
         st.caption(backtest_limit)
 
-with streaming_tab:
+if view == "Streaming":
     _streaming(data)
 
-with matchup_tab:
+if view == "Matchup":
     _matchup(data)
 
-with trades_tab:
-    show_trades(data["trades"], data["trades_stale"], _refresh_trades)
+if view == "Trades":
+    show_trades(data["trades"], data["trades_stale"])
 
-with season_tab:
-    show_season(data["trades"], data["trades_stale"], _refresh_all)
+if view == "Season strategy":
+    show_season(data["trades"], data["trades_stale"])
 
-with emerging_tab:
+if view == "Emerging players":
     st.subheader("Emerging available players")
+    available = players.loc[players["status"].isin(("FREEAGENT", "WAIVERS"))]
     st.caption("Watch for temporary vacancies and players keeping a larger role with teammates available.")
     horizon = st.radio("Rank within forecast horizon", (7, 14), horizontal=True, index=1)
     candidates = (
@@ -702,7 +684,7 @@ with emerging_tab:
             st.dataframe(visible, hide_index=True, width="stretch",
                          column_config={"Next-game play estimate": st.column_config.NumberColumn(format="percent")})
 
-with player_tab:
+if view == "Player analysis":
     st.subheader("Individual player analysis")
     if players.empty:
         st.info("No players in the current league snapshot.")
@@ -793,7 +775,7 @@ with player_tab:
             st.caption(f"14-day scenario if the next scheduled game is missed: "
                        f"{_number(selected['if_next_game_missed_14d'])} points.")
 
-with backtest_tab:
+if view == "Backtest & trends":
     st.subheader("Held-out model evaluation")
     evaluation = data["evaluation"]
     if not evaluation:
@@ -845,18 +827,6 @@ with backtest_tab:
                                    barmode="group", title="Held-out forecast MAE"),
                             width="stretch")
             st.dataframe(model_frame, hide_index=True, width="stretch")
-        challenger_rows = [
-            {"Horizon": f"{horizon} days", "Candidate": row["model"],
-             "Validation MAE": row["validation_mae"], "Holdout MAE": row["test_mae"],
-             "Validation delta": row["validation_delta"], "Holdout delta": row["test_delta"]}
-            for horizon, details in horizon_evaluations.items()
-            for row in details.get("model_challengers", [])
-        ]
-        if challenger_rows:
-            st.subheader("Recency and feature challengers")
-            st.caption("Deltas are versus the existing validation-selected model; negative is "
-                       "better. Challengers remain shadow-only unless they improve validation.")
-            st.dataframe(pd.DataFrame(challenger_rows), hide_index=True, width="stretch")
         trend_rows = []
         for horizon, details in horizon_evaluations.items():
             for label, stats in details.get("trend_check", {}).items():

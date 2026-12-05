@@ -1,6 +1,6 @@
 # Fantasy Analyst
 
-Open **Fantasy Analyst** in the Streamlit dashboard after the league has been synced. Ask about roster roles, injuries, 7- and 14-day projections, add/drop advice, streaming, matchup odds, trades, or the verified playoff calendar. The chat can use earlier turns to resolve a follow-up such as “What if he misses the next game?”
+Select **Fantasy Analyst** in the Streamlit dashboard after the league has been synced. Ask about roster roles, injuries, 7- and 14-day projections, add/drop advice, streaming, matchup odds, trades, or the verified playoff calendar. The chat can use earlier turns to resolve a follow-up such as “What if he misses the next game?”
 
 ## Local setup
 
@@ -36,7 +36,7 @@ Providers that implement the OpenAI Chat Completions tool protocol can be config
 | `FANTASY_ANALYST_URL` | HTTPS API base, such as `https://api.openai.com/v1` |
 | `FANTASY_ANALYST_API_KEY` | The provider credential, supplied privately when required |
 
-The analyst tab names the configured destination and asks for session consent before using it. A hosted provider receives the current question, bounded conversation context and the evidence retrieved for that request. ESPN cookies stay with the ESPN reader. The provider API key is sent only in the configured provider's authorization header. Chat history is session-local and can be cleared from the tab. [Chat Completions protocol](https://developers.openai.com/api/reference/resources/chat)
+The analyst view names the configured destination and asks for session consent before using it. A hosted provider receives the current question, bounded conversation context and the evidence retrieved for that request. ESPN cookies stay with the ESPN reader. The provider API key is sent only in the configured provider's authorization header. Chat history is session-local and can be cleared from the view. [Chat Completions protocol](https://developers.openai.com/api/reference/resources/chat)
 
 ## Ask and compare
 
@@ -51,7 +51,7 @@ The analyst tab names the configured destination and asks for session consent be
 
 The model selects allowlisted tools and evidence cards. Python validates the typed tool arguments and renders the cards, including actual figures, dates, source labels and caveats. Missing data, stale inputs, ambiguous names and infeasible scenarios are surfaced in the chat. The app supplies all quantitative claims from its reports and analytical tools. [Ollama tool calling](https://docs.ollama.com/capabilities/tool-calling)
 
-Streaming scenarios use a fresh, read-only ESPN budget and scoring-period check with the current local forecast. They support acquisition caps, a required target inside the shortlist, holds, exclusions, wait/act timing and conditional waivers. Clicking **Refresh and recalculate streaming** updates the saved streaming and matchup reports. New trade scenarios require current roster and valuation inputs. All chat tools are advisory and use the application's existing statistical models and optimizers.
+Streaming scenarios use a fresh, read-only ESPN budget and scoring-period check with the current local forecast. They support acquisition caps, a required target inside the shortlist, holds, exclusions, wait/act timing and conditional waivers. **Refresh all analysis** updates the saved streaming and matchup reports. New trade scenarios require current roster and valuation inputs. All chat tools are advisory and use the application's existing statistical models and optimizers.
 
 ## Verify
 

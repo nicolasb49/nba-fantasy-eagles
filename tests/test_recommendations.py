@@ -8,6 +8,7 @@ def player(pid, name, status, positions, fp7, fp14, sample=15, injury="ACTIVE", 
         "player_id": pid,
         "player": name,
         "status": status,
+        "primary_position": next((slot + 1 for slot in positions if slot in range(5)), 1),
         "eligible_slots": positions,
         "injury_status": injury,
         "report": report,
@@ -125,6 +126,32 @@ class RecommendationTests(unittest.TestCase):
                                        self.snapshot, "2026-12-04")
         self.assertEqual(result["summary"]["recommendations"][0]["replaces"], "Active guard")
         self.assertIn("20%", result["summary"]["holds"][0]["reason"])
+
+
+    def test_illegal_center_swap_and_locked_drops_are_excluded(self):
+        self.settings["rosterSettings"]["positionLimits"] = {"5": 1}
+        guard = player(1, "Guard", "ROSTER", [0, 4], 10, 20)
+        center = {**player(2, "Roster center", "ROSTER", [4], 45, 80),
+                  "primary_position": 5, "drop_blocked": True}
+        candidate = {**player(3, "Free center", "FREEAGENT", [0, 4], 60, 110),
+                     "primary_position": 5}
+        result = build_recommendations([guard, center], [candidate], self.settings, self.backtest,
+                                       self.snapshot, "2026-12-04")
+        self.assertEqual(result["summary"]["ranked_adds"], [])
+        self.assertTrue(any("blocks a verified drop" in row["reason"] for row in result["summary"]["holds"]))
+        center["drop_blocked"] = False
+        result = build_recommendations([guard, center], [candidate], self.settings, self.backtest,
+                                       self.snapshot, "2026-12-04")
+        self.assertEqual(result["summary"]["recommendations"][0]["drop_player_id"], 2)
+
+    def test_healthy_ir_blocks_replacements(self):
+        guard = player(1, "Guard", "ROSTER", [0], 10, 20)
+        reserve = {**player(2, "Healthy reserve", "ROSTER", [0], 15, 30), "slot": 13}
+        candidate = player(3, "Free guard", "FREEAGENT", [0], 60, 110)
+        result = build_recommendations([guard, reserve], [candidate], self.settings, self.backtest,
+                                       self.snapshot, "2026-12-04")
+        self.assertEqual(result["summary"]["ranked_adds"], [])
+        self.assertIn("healthy player in IR", result["league_constraints"]["note"])
 
 
 if __name__ == "__main__":

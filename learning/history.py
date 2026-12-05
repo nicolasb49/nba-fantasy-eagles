@@ -27,13 +27,17 @@ def archive(db, forecasts, report):
     players = read_csv(forecasts / "players.csv")
     games = read_csv(forecasts / "daily_games.csv")
     injuries = read_csv(forecasts / "injury_watch.csv")
-    model = json.loads((forecasts / "evaluation.json").read_text())["model"]
+    evaluation = json.loads((forecasts / "evaluation.json").read_text())
+    model = evaluation["model"]
     stamp, snapshot = report["forecast_at"], report["league_snapshot_id"]
     issued = datetime.fromisoformat(stamp)
     nba_day = issued.astimezone(NBA).date()
     if not players or any((row["forecast_at"], int(row["league_snapshot_id"])) != (stamp, snapshot)
                           for row in players + games):
         raise ValueError("Archive inputs disagree on forecast timestamp or league snapshot")
+    for row in [evaluation, *injuries]:
+        if "forecast_at" in row and (row["forecast_at"], int(row["league_snapshot_id"])) != (stamp, snapshot):
+            raise ValueError("The evaluation or injury report came from a different forecast")
 
     pool = {row["player_id"]: row for row in players if int(row["horizon"]) == 14}
     scheduled = []

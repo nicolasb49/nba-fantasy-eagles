@@ -1,4 +1,5 @@
 import json
+from datetime import datetime
 import sqlite3
 import tempfile
 import unittest
@@ -6,11 +7,24 @@ from pathlib import Path
 
 import pandas as pd
 
-from dashboard import combine_forecasts, league_rosters, player_history, position_labels
+from dashboard import (combine_forecasts, forecast_version, inputs_stale, league_rosters,
+                       player_history, position_labels)
 from foundation import store
 
 
 class DashboardDataTests(unittest.TestCase):
+    def test_generation_validation_does_not_mix_reports_or_fresh_rosters(self):
+        frame = pd.DataFrame({"forecast_at": ["2026-12-04T10:00:00-05:00"] * 2,
+                              "league_snapshot_id": [7, 7]})
+        version = forecast_version(frame)
+        now = datetime.fromisoformat("2026-12-04T10:45:00-05:00")
+        self.assertFalse(inputs_stale(version, 7, now))
+        self.assertTrue(inputs_stale(version, 8, now))
+        self.assertTrue(inputs_stale(version, 7, now, ["2026-12-04T15:15:00+00:00"]))
+        frame.loc[1, "league_snapshot_id"] = 8
+        with self.assertRaisesRegex(ValueError, "multiple forecast runs"):
+            forecast_version(frame)
+
     def test_league_rosters_handle_legacy_data_and_scope_entries_to_snapshot(self):
         legacy = sqlite3.connect(":memory:")
         self.addCleanup(legacy.close)

@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from dashboard import LINEUP_SLOTS, player_history
+from dashboard import LINEUP_SLOTS, inputs_stale, player_history
 from foundation.http import SourceError, fetch
 from streaming.__main__ import load_problem
 from streaming.espn import NBA_TIME, acquisition_budget
@@ -93,8 +93,9 @@ def records(frame):
     return frame.to_dict("records") if frame is not None else []
 
 
-def point_deltas(gains, include_playoffs=True):
-    labels = [("short", "7-day"), ("long", "14-day"), ("season", "remaining fantasy season")]
+def point_deltas(gains, window, include_playoffs=True):
+    labels = [("short", f"{window['short_days']}-day"), ("long", f"{window['long_days']}-day"),
+              ("season", "remaining fantasy season")]
     if include_playoffs:
         labels.append(("playoffs", "playoffs"))
     return ", ".join(f"{label} {num(gains[key], '+.1f')}" for key, label in labels if key in gains)
@@ -133,9 +134,9 @@ class Evidence:
         return issued.date() != self.now.astimezone(NBA_TIME).date() or self.now - issued > timedelta(hours=3)
 
     def stale_forecast(self, stamp, league_snapshot):
-        return (league_snapshot != self.snapshot["id"] or self.stale(stamp)
-                or any(datetime.fromisoformat(self.data[key]) > datetime.fromisoformat(stamp)
-                       for key in ("latest_injury_at", "schedule_fetched_at") if self.data.get(key)))
+        version = (datetime.fromisoformat(stamp), league_snapshot) if stamp else None
+        sources = (self.data.get("latest_injury_at"), self.data.get("schedule_fetched_at"))
+        return inputs_stale(version, self.snapshot["id"], self.now, sources)
 
     def report(self, name):
         report = self.data[name]
@@ -414,7 +415,7 @@ class Evidence:
         if strategy["targets"]:
             targets = sorted(strategy["targets"], key=lambda row: -row["gain"]["playoffs"])[:3] if rounds else strategy["targets"][:3]
             lines = tuple(f"{player(row['add'])} for {player(row['drop'])}: "
-                          f"{point_deltas(row['gain'], bool(rounds))} projected starter points."
+                          f"{point_deltas(row['gain'], report['window'], bool(rounds))} projected starter points."
                           for row in targets)
             findings.append(Finding("Season roster targets", lines, "Season strategy / lineup model", stamp, caveat))
         return findings
@@ -426,17 +427,19 @@ class Evidence:
         sends = ", ".join(map(player, own["sends"]))
         receives = ", ".join(map(player, own["receives"]))
         lines = []
+        window = report["window"]
+        long_days = window["long_days"]
         for side in sides:
-            lines.append(f"{side['team_name']}: {point_deltas(side['gain'], bool(report['window']['rounds']))} "
+            lines.append(f"{side['team_name']}: {point_deltas(side['gain'], window, bool(window['rounds']))} "
                          "projected eligible starter points vs keeping the roster.")
             if side.get("stress_gain"):
-                lines.append(f"{side['team_name']} stress and upside (14-day): "
+                lines.append(f"{side['team_name']} stress and upside ({long_days}-day): "
                              f"{side['stress_gain']['long']:+.1f} / {side['upside_gain']['long']:+.1f} points.")
             if side["cuts"]:
                 lines.append(f"{side['team_name']} required cuts: {', '.join(map(player, side['cuts']))}.")
             if side["pickups"]:
                 lines.append(f"{side['team_name']} conditional pickups: {', '.join(map(player, side['pickups']))}; "
-                             f"14-day gain with pickups {side['gain_with_pickups']['long']:+.1f} points.")
+                             f"{long_days}-day gain with pickups {side['gain_with_pickups']['long']:+.1f} points.")
         lines.extend(list(dict.fromkeys(risk for side in sides for risk in side.get("risks", [])))[:4])
         note = "Stress and upside are scenario estimates. Acceptance and subsequent availability are uncertain."
         return Finding(f"Send {sends} · receive {receives}", tuple(lines), "Two-sided trade analyzer",
@@ -486,13 +489,13 @@ class Evidence:
             return fetch(url, headers, timeout=min(remaining, 5), attempts=1)
 
         try:
-            matchup, problem, _, snap, stamp, now = load_problem(args, get=espn)
+            planning = load_problem(args, get=espn)
         except (ValueError, KeyError, OSError, sqlite3.Error):
             raise ToolError("Current ESPN and forecast inputs could not be verified. "
                             "Refresh Streaming and try the scenario again.") from None
-        if self.stale_forecast(stamp, snap["id"]):
+        if self.stale_forecast(planning.forecast_at, planning.snapshot["id"]):
             raise ToolError("The roster or forecast changed. Refresh the dashboard and try the scenario again.")
-        return matchup, problem, stamp, now
+        return planning.matchup, planning.problem, planning.forecast_at, planning.now
 
     def streaming(self, max_adds=None, timing="optional", keep=(), exclude=(), target=None, waivers=False):
         matchup, problem, stamp, now = self.streaming_inputs

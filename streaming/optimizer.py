@@ -108,7 +108,8 @@ def optimize(problem, budget=None, *, first_day="optional", allow_waivers=False,
         constraint([(membership[d, p.id], 1) for p in players if not p.injured_reserve],
                    upper=problem.roster_limit)
         for position, maximum in problem.position_limits.items():
-            constraint([(membership[d, p.id], 1) for p in players if p.position == position],
+            constraint([(membership[d, p.id], 1) for p in players
+                        if p.position == position and not p.injured_reserve],
                        upper=maximum)
         for slot, capacity in problem.slots.items():
             frozen = sum(locked_slot == slot for locked_slot in day.frozen.values())

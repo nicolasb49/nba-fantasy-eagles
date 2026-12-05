@@ -7,6 +7,7 @@ from pathlib import Path
 import sqlite3
 
 from foundation.http import FANTASY, SourceError, fantasy_cookie, fetch
+from foundation.league import healthy_on_ir, primary_position_caps
 from season_strategy.calendar import resolve_calendar
 from season_strategy.roster import build_strategy
 from season_strategy.schedule import analyze_schedule
@@ -31,7 +32,7 @@ def _rules(settings, now):
     hours = int(trade["revisionHours"])
     return {
         "starters": starters, "active_capacity": sum(starters.values()) + configured.get(12, 0),
-        "position_caps": {int(pos): count for pos, count in roster["positionLimits"].items() if count >= 0},
+        "position_caps": primary_position_caps(roster),
         "review_hours": hours, "deadline": deadline.isoformat() if deadline else None,
         "deadline_passed": bool(deadline and now >= deadline), "trade_limit": trade["max"],
         "veto_votes_required": trade.get("vetoVotesRequired"), "earliest_effective": (
@@ -72,11 +73,14 @@ def roster_data(db_path, snapshot_id, document, pool):
         if set(ids) != teams_local[tid] or len(ids) != len(set(ids)):
             raise SourceError("An ESPN fantasy roster changed after the local forecast. Refresh to continue")
         counters = team["transactionCounter"]
+        ir_blocked = any(healthy_on_ir(entry["lineupSlotId"],
+                                      entry["playerPoolEntry"]["player"].get("injuryStatus"))
+                         for entry in entries)
         teams[tid] = {
             "id": tid, "name": team.get("name") or f"Team {tid}", "roster": ids,
             "locked": bool(team["isTransactionLocked"]),
             "at_trade_limit": trade_cap >= 0 and counters["trades"] >= trade_cap,
-            "season_adds_possible": season_cap < 0 or counters["acquisitions"] < season_cap,
+            "season_adds_possible": not ir_blocked and (season_cap < 0 or counters["acquisitions"] < season_cap),
         }
         for entry in entries:
             pool_entry = entry["playerPoolEntry"]

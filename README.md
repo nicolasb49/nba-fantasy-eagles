@@ -1,6 +1,8 @@
 # NBA Fantasy Eagles
 
-A local data foundation for ESPN basketball league **1099215579**, team **5**, season **2026/27**. Python collects real source records into SQLite. The default backfill covers ESPN's regular-season schedule and player box scores for 2025/26 and 2026/27. Fantasy availability, settings and injuries accumulate from the first successful observation.
+**Version 2.0** · [System audit, benchmarks and limitations](AUDIT.md)
+
+A local fantasy decision dashboard for ESPN basketball league **1099215579**, team **5**, season **2026/27**. One refresh builds player forecasts, roster advice, streaming and matchup plans, trade valuations, and playoff strategy. Python collects the underlying ESPN data into SQLite. The default backfill covers the regular-season schedule and box scores for 2025/26 and 2026/27. Fantasy availability, settings and injuries accumulate from the first successful observation.
 
 ## Run
 
@@ -76,7 +78,7 @@ WHERE season = 2027 AND league_id = 1099215579 AND team_id = 5
 ORDER BY observed_at DESC LIMIT 1;
 ```
 
-In the dashboard, open **League teams** to see every ESPN fantasy team and its current lineup slots, including the bench and IR. **Refresh league rosters** updates the league snapshot and player pool using the same authenticated sync as `python3 -m foundation league`.
+Select **League teams** in the dashboard to see every ESPN fantasy team and its current lineup slots, including bench and IR. **Refresh all analysis** updates the roster and player pool before rebuilding the linked reports.
 
 For training, select pregame features explicitly and split chronologically. Same-game box-score columns are outcomes. The first appearance has zero prior games and null rolling averages. For example, this query pairs previous-game features with a points target and the latest reported injury known before tipoff.
 
@@ -114,11 +116,11 @@ Generate 7- and 14-day player projections, prediction intervals and an injury wa
 
 Turn current forecasts into roster-specific, advisory Add/Drop/Hold/Watchlist suggestions with the [recommendation workflow and backtest notes](RECOMMENDATIONS.md). Recommendations are local only; no ESPN transactions are submitted.
 
-Plan multiple scoring days against ESPN's current signing budget with `python3 -m streaming` or the dashboard's **Streaming** tab. [Multi-day streaming planner](RECOMMENDATIONS.md#multi-day-streaming-planner)
+Plan multiple scoring days against ESPN's current signing budget with `python3 -m streaming` or the dashboard's **Streaming** view. [Multi-day streaming planner](RECOMMENDATIONS.md#multi-day-streaming-planner)
 
-Compare strategies by simulated win chance and preview the next opponent with `python3 -m matchup` or the **Matchup** tab. [Matchup intelligence](RECOMMENDATIONS.md#matchup-intelligence)
+Compare strategies by simulated win chance and preview the next opponent with `python3 -m matchup` or the **Matchup** view. [Matchup intelligence](RECOMMENDATIONS.md#matchup-intelligence)
 
-Estimate league-specific player value and try trades in the **Trades** tab or generate a read-only report with `python3 -m trades`. [Valuation methods and trade analysis](RECOMMENDATIONS.md#trade-intelligence-and-player-valuation)
+Estimate league-specific player value and try trades in the **Trades** view or generate a read-only report with `python3 -m trades`. [Valuation methods and trade analysis](RECOMMENDATIONS.md#trade-intelligence-and-player-valuation)
 
 Use **Season strategy** for rest-of-season forecasts, actual ESPN playoff dates, NBA schedule grades and hold, acquisition and trade targets. The same valuations power season-aware streaming comparisons. [Rest-of-season and playoff strategy](RECOMMENDATIONS.md#rest-of-season-and-playoff-strategy)
 
@@ -126,4 +128,4 @@ Run the integrated local dashboard for roster forecasts, ranked recommendations,
 
 Schedule ESPN refreshes and forecasts, review timestamped advice against later game outcomes, and see the latest alerts and daily digest in the dashboard. [Continuous learning and alerts](LEARNING.md)
 
-Ask natural-language questions and run trade or streaming hypotheticals in the dashboard’s **Fantasy Analyst** tab. [Local Ollama and hosted model setup](ANALYST.md)
+Ask natural-language questions and run trade or streaming hypotheticals in the dashboard’s **Fantasy Analyst** view. [Local Ollama and hosted model setup](ANALYST.md)

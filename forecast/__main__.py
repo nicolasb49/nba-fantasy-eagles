@@ -25,8 +25,6 @@ STAT = {0:"pts", 1:"blk", 2:"stl", 3:"ast", 6:"reb", 11:"turnovers",
 SIGNALS = ["fp", "minutes", "efficiency", "involvement"]
 FEATURES = ["recent", "long", "median", "played", "rest", "starts", "sample",
             "minutes", "efficiency", "involvement", *["delta_"+s for s in SIGNALS]]
-EXTENDED_FEATURES = [*FEATURES, "ewm5_fp", "volatility15", "shift_fp_z",
-                     "shift_minutes_z", "shift_involvement_z"]
 CHANGE_THRESHOLD = 1.5
 
 
@@ -111,7 +109,8 @@ def samples(games, players, today, horizons=(7,14), live_only=False):
             calendar[team] = (np.sort(teamgames.loc[teamgames.final==1,"day"].values),
                               np.sort(teamgames.loc[teamgames.status=="STATUS_SCHEDULED","day"].values))
         seasonrows = players[players.season==season]
-        last = min(today, int(sg.loc[sg.final==1,"day"].max())+1)
+        finished_days = sg.loc[sg.final == 1, "day"]
+        last = min(today, int(finished_days.max()) + 1) if not finished_days.empty else int(sg.day.min())
         origins = [] if live_only else list(range(int(sg.day.min())+7,last,7))
         if season==games.season.max():
             origins.append(today)
@@ -143,45 +142,19 @@ def models():
                 min_samples_leaf=60,early_stopping=False,random_state=42)}
 
 
-def fit_models(train, features=FEATURES, half_life_days=None):
+def fit_models(train):
     train = train[train.games>0]
-    weights = None
-    if half_life_days is not None:
-        age = train.day.max() - train.day.to_numpy()
-        weights = np.exp(-np.log(2) * age / half_life_days)
     result = {}
     for name,model in models().items():
-        fit_options = {}
-        if weights is not None:
-            fit_options["ridge__sample_weight" if name == "ridge"
-                         else "sample_weight"] = weights
-        model.fit(train[features],train.target/train.games,**fit_options)
+        model.fit(train[FEATURES], train.target/train.games)
         result[name] = model
     return result
 
 
-def model_predictions(train, other, features=FEATURES, half_life_days=None):
-    return {name: model.predict(other[features])
-            for name, model in fit_models(train, features, half_life_days).items()}
-
-
 def predictions(train, other):
     result = {"last5":other.recent.to_numpy(),"last15":other.long.to_numpy()}
-    result.update(model_predictions(train, other))
+    result.update({name: model.predict(other[FEATURES]) for name, model in fit_models(train).items()})
     return result
-
-
-def feature_challengers(train, other):
-    experiments = (
-        ("extended", EXTENDED_FEATURES, None),
-        ("decay_180d", FEATURES, 180),
-        ("decay_365d", FEATURES, 365),
-    )
-    return {
-        f"{label}_{model}": rate
-        for label, features, half_life in experiments
-        for model, rate in model_predictions(train, other, features, half_life).items()
-    }
 
 
 def conformal_radius(errors, coverage=0.8):
@@ -346,18 +319,8 @@ def evaluate(rows, opportunity_model=None, test_start=None, fitted=None):
         preds[winner]*valid.pace-valid.target).mean()
     test_baseline_mae = abs(
         pred[winner][len(cal):len(cal)+len(hold)]*hold.pace-hold.target).mean()
-    challenger_results = []
-    challenger_valid = feature_challengers(earlier(validation), valid)
-    challenger_hold = feature_challengers(train, hold)
-    for name, valid_rates in challenger_valid.items():
-        validation_mae = abs(valid_rates*valid.pace-valid.target).mean()
-        test_mae = abs(challenger_hold[name]*hold.pace-hold.target).mean()
-        challenger_results.append(dict(
-            model=name, validation_mae=float(validation_mae), test_mae=float(test_mae),
-            validation_delta=float(validation_mae-validation_baseline_mae),
-            test_delta=float(test_mae-test_baseline_mae)))
     report = dict(trend_check=trend_check, selected=winner,test_rows=len(hold),test_origins=int(hold.day.nunique()),
-        change_check=change_check, model_challengers=challenger_results,
+        change_check=change_check,
         validation_baseline_mae=float(validation_baseline_mae),
         test_baseline_mae=float(test_baseline_mae),
         radius=radius, pooled_coverage=float((abs(held-hold.target)<=radius).mean()),
@@ -435,6 +398,9 @@ def main():
         reports, feed_at = opportunity.live_reports(
             2027, pd.Timestamp(now), injury_pool, snap[2], recent_designations)
         reported_game_check = opportunity.reported_game_check()
+    live = samples(games, players, today, live_only=True)
+    if live.empty:
+        parser.error("No current-season player histories support a forecast yet")
     model_path = args.model_cache or args.out / "model.joblib"
     cache_key = json.dumps(sorted(scoring_weights(json.loads(snap[1]))))
     model_path.parent.mkdir(parents=True, exist_ok=True)
@@ -448,10 +414,11 @@ def main():
             lambda: samples(games, players, today), evaluate, predict_live, opportunity)
         if cache is not active:
             save_cache(model_path, cache, cache_key)
-    report = {**cache["evaluation"], "model": {"version": cache["version"], "assessment": decision}}
+    version = {"forecast_at": now.isoformat(), "league_snapshot_id": snap[0]}
+    report = {**cache["evaluation"], **version,
+              "model": {"version": cache["version"], "assessment": decision}}
     report["opportunity"] = {"injury_report_replay": reported_game_check,
                              "injury_feed_observed_at": feed_at}
-    live = samples(games, players, today, live_only=True)
     outputs = [predict_live(rows, cache["models"][int(h)]) for h, rows in live.groupby("horizon")]
     daily = []
     contextual = opportunity.adjust_live(pd.concat(outputs), 2027, today, reports, daily)
@@ -472,7 +439,7 @@ def main():
                                  "play_probability"]).assign(
         forecast_at=now.isoformat(), league_snapshot_id=snap[0]).to_csv(
             args.out/"daily_games.csv", index=False)
-    injury_watch(contextual, reports).to_csv(args.out/"injury_watch.csv", index=False)
+    injury_watch(contextual, reports).assign(**version).to_csv(args.out/"injury_watch.csv", index=False)
     (args.out/"evaluation.json").write_text(json.dumps(report,indent=2))
     print(json.dumps(report,indent=2),flush=True)
 

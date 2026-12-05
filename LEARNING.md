@@ -1,19 +1,18 @@
 # Continuous learning and alerts
 
-Run the dashboard's **Daily summary** tab to see the current add/drop, a short watchlist, significant injury and rotation news, and the refresh status. The same summary is available in `data/daily-summary.md`. The app uses a local notification inbox. Refreshes update the same digest throughout the Europe/Berlin day. Forecast windows and evaluation origins follow the NBA's America/New_York calendar.
+Select **Daily summary** in the dashboard to see the current add/drop, a short watchlist, significant injury and rotation news, and the refresh status. The same summary is available in `data/daily-summary.md`. The app uses a local notification inbox. Refreshes update the same digest throughout the Europe/Berlin day. Forecast windows and evaluation origins follow the NBA's America/New_York calendar.
 
 ## Run locally
 
 From the repository root, use the app's Python environment and existing ESPN credentials in `.env`.
 
 ```sh
-.venv/bin/python -m learning                 # Refresh ESPN, forecast, value players, issue advice
-.venv/bin/python -m learning --reports       # Also rebuild streaming and matchup reports
+.venv/bin/python -m learning                 # Refresh ESPN and all linked decision reports
 .venv/bin/python -m learning --skip-sync     # Forecast from the current local observations
 .venv/bin/python -m learning --assess-retraining
 ```
 
-By default the job uses `data/`. Set `FANTASY_DATA_DIR` or use `--data-dir /absolute/path` to share a different directory with the dashboard. The job updates the source database first, evaluates mature forecasts, builds new outputs in a staging directory and records predictions, advice and alerts in one SQLite transaction. If a source sync fails, the previous issued reports remain on disk. If season valuations fail, core forecasts and standard add/drop advice still publish and the refresh status records the error. The dashboard flags stale advice or stale source inputs. **Streaming** and **Matchup** can refresh independently or through the full dashboard refresh.
+By default the job uses `data/`. Set `FANTASY_DATA_DIR` or use `--data-dir /absolute/path` to share a different directory with the dashboard. The job updates the source database first, evaluates mature forecasts, builds new outputs in a staging directory and records predictions, advice and alerts in one SQLite transaction. If a source sync fails, the previous issued reports remain on disk. If an optional report fails, the job publishes the matching reports it completed and records a partial status. Streaming and Matchup share their ESPN observation and expected-points plan. The dashboard marks historical reports and flags newer source inputs.
 
 The scheduled job and the dashboard's main refresh buttons use the same per-directory lock. The standalone `forecast` and `recommendations` commands remain available for individual reports. Use `learning` to issue the pair together and record history.
 

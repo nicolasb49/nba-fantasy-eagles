@@ -118,9 +118,7 @@ def _valuation_table(analyzer, own_id):
                "Ownership is ESPN-wide. Free-agent replacement levels use this league’s player pool.")
 
 
-def show_trades(report, stale, refresh):
-    if st.button("Refresh trade analysis", key="refresh_trades"):
-        refresh()
+def show_trades(report, stale):
     if not report:
         st.info("Refresh to value players and compare trades with teams in your league.")
         return
@@ -141,6 +139,10 @@ def show_trades(report, stale, refresh):
     analyzer = Analyzer(report)
     players, teams = analyzer.players, analyzer.teams
     own = report["own_team_id"]
+    if stale or generated.date() != now.date():
+        st.subheader("Last published player valuations")
+        _valuation_table(analyzer, own)
+        return
     partners = {f"{t['name']} · team {tid}": tid for tid, t in teams.items() if tid != own}
     if not partners:
         st.info("No other ESPN teams are available to evaluate.")
@@ -185,12 +187,16 @@ def show_trades(report, stale, refresh):
     st.subheader("Trade analyzer")
     other = partners[st.selectbox("Trade partner", list(partners), key="trade_partner")]
     other_labels = _labels(teams[other]["roster"], players)
-    left, right = st.columns(2)
-    with left:
-        offered = st.multiselect("You send", list(own_labels), key="trade_send")
-    with right:
-        requested = st.multiselect("You receive", list(other_labels), key=f"trade_receive_{other}")
-    if offered and requested:
+    with st.form("trade_analysis"):
+        left, right = st.columns(2)
+        with left:
+            offered = st.multiselect("You send", list(own_labels), key="trade_send")
+        with right:
+            requested = st.multiselect("You receive", list(other_labels), key=f"trade_receive_{other}")
+        submitted = st.form_submit_button("Analyze package", disabled=deadline_passed)
+    if submitted and (not offered or not requested):
+        st.info("Choose at least one player from each team.")
+    if submitted and offered and requested:
         try:
             result = analyzer.evaluate(own, other, [own_labels[p] for p in offered],
                                        [other_labels[p] for p in requested])

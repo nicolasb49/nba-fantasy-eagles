@@ -2,14 +2,17 @@
 import argparse
 from contextlib import closing
 import csv
+from dataclasses import dataclass
 from datetime import datetime
+from functools import cached_property
 import json
 from pathlib import Path
 import sqlite3
 from tempfile import NamedTemporaryFile
 
-from foundation.http import fetch
-from .espn import NBA_TIME, read_matchup
+from foundation.http import SourceError, fetch
+from .espn import NBA_TIME, Matchup, read_matchup
+from .optimizer import Problem, optimize
 from .planner import as_datetime, build_problem, build_report
 from season_strategy.io import matching_valuations
 
@@ -55,6 +58,30 @@ def read_inputs(args, today):
     return dict(snapshot), pool, forecasts, events, games, next(iter(versions))[0]
 
 
+@dataclass(frozen=True)
+class PlanningContext:
+    matchup: Matchup
+    snapshot: dict
+    forecast_at: str
+    now: datetime
+    pool: list
+    events: list
+    games: list
+    problem: Problem
+    eligible: int
+
+    @cached_property
+    def hold(self):
+        baseline = optimize(self.problem, 0)
+        if baseline is None:
+            raise SourceError("The roster and lineup constraints prevented a feasible hold baseline")
+        return baseline
+
+    @cached_property
+    def points_plan(self):
+        return build_report(self.matchup, self.problem, self.eligible, hold=self.hold)
+
+
 def load_problem(args, *, get=fetch):
     requested_at = datetime.now(NBA_TIME)
     matchup = read_matchup(args.season, args.league_id, args.team_id, requested_at, get=get)
@@ -64,21 +91,25 @@ def load_problem(args, *, get=fetch):
     snapshot, pool, forecasts, events, games, forecast_at = read_inputs(args, now.date())
     if snapshot["period"] != matchup.current_day:
         raise ValueError("ESPN's scoring period changed. Refresh the league snapshot and forecasts")
+    owned = {int(entry["playerId"]) for team in matchup.teams.values()
+             for entry in team["roster"]["entries"]}
+    pool = [row for row in pool if row["status"] == "ROSTER" or row["player_id"] not in owned]
     problem, eligible = build_problem(matchup, pool, forecasts, events, games, now)
-    return matchup, problem, eligible, snapshot, forecast_at, now
+    return PlanningContext(matchup, snapshot, forecast_at, now, pool, events, games, problem, eligible)
 
 
-def generate(args):
-    matchup, problem, eligible, snapshot, forecast_at, now = load_problem(args)
+def generate(args, planning=None):
+    planning = planning or load_problem(args)
     report = {
-        "generated_at": now.isoformat(),
-        "forecast_at": forecast_at,
-        "league_snapshot_id": snapshot["id"],
+        "generated_at": planning.now.isoformat(),
+        "forecast_at": planning.forecast_at,
+        "league_snapshot_id": planning.snapshot["id"],
         "league_id": args.league_id,
         "team_id": args.team_id,
-        **build_report(matchup, problem, eligible),
+        **planning.points_plan,
     }
-    valuations = matching_valuations(getattr(args, "valuations", None), snapshot["id"], forecast_at, args.team_id)
+    valuations = matching_valuations(getattr(args, "valuations", None), planning.snapshot["id"],
+                                     planning.forecast_at, args.team_id)
     if valuations is not None:
         from season_strategy.roster import annotate_streaming
         annotate_streaming(report, valuations)

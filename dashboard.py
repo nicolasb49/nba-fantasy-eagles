@@ -1,5 +1,6 @@
 """Data helpers shared by the local Streamlit dashboard."""
 from contextlib import closing
+from datetime import datetime, timedelta
 import json
 import sqlite3
 from pathlib import Path
@@ -7,10 +8,39 @@ from pathlib import Path
 import pandas as pd
 
 from forecast.__main__ import score
+from streaming.espn import NBA_TIME
 
 POSITIONS = {0: "PG", 1: "SG", 2: "SF", 3: "PF", 4: "C", 5: "G", 6: "F"}
 LINEUP_SLOTS = {**POSITIONS, 7: "SG/SF", 8: "G/F", 9: "PF/C", 10: "F/C",
                 11: "Utility", 12: "Bench", 13: "IR", 15: "Rookie"}
+
+
+def report_version(record):
+    """Return a timestamp and league snapshot identity shared by the decision reports."""
+    stamp = datetime.fromisoformat(record["forecast_at"])
+    if stamp.tzinfo is None:
+        raise ValueError("Forecast timestamp has no timezone")
+    return stamp, int(record["league_snapshot_id"])
+
+
+def forecast_version(frame):
+    if frame.empty:
+        return None
+    fields = ["forecast_at", "league_snapshot_id"]
+    versions = frame[fields].drop_duplicates()
+    if len(versions) != 1:
+        raise ValueError("Rows belong to multiple forecast runs")
+    return report_version(versions.iloc[0])
+
+
+def inputs_stale(version, snapshot_id, now, source_times=()):
+    if version is None:
+        return True
+    issued, owner = version
+    return (owner != snapshot_id or issued > now
+            or issued.astimezone(NBA_TIME).date() != now.astimezone(NBA_TIME).date()
+            or now - issued > timedelta(hours=3)
+            or any(datetime.fromisoformat(stamp) > issued for stamp in source_times if stamp))
 
 
 def position_labels(value):

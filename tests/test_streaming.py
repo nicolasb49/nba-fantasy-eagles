@@ -33,6 +33,12 @@ def matchup(**kwargs):
 
 
 class EspnTests(unittest.TestCase):
+    def test_healthy_ir_blocks_moves_across_the_planning_window(self):
+        roster = {1: {"lineupSlotId": 13, "playerPoolEntry": {"player": {"injuryStatus": "ACTIVE"}}}}
+        days = matchup_days(matchup(roster=roster), [], NOW, {"lineupLocktimeType": "INDIVIDUAL_GAME"})
+        self.assertTrue(days)
+        self.assertFalse(any(day.can_move for day in days))
+
     def test_requests_exact_matchup_boundaries_and_usage(self):
         requests = []
         def schedule(number):
@@ -146,9 +152,11 @@ class OptimizerTests(unittest.TestCase):
         guard = player(2, [9, 9], status="ROSTER", locked=True)
         later_waiver = player(3, [60, 32], status="WAIVERS", release=slate(2)[0].deadline)
         center = player(4, [90, 90], pos=5)
-        problem = Problem((ir_center, guard, later_waiver, center), slate(2), {0: 1}, 1, {5: 1})
-        hold = optimize(problem, 1)
-        self.assertEqual(hold["points"], 18)
+        ir_only = Problem((ir_center, guard, later_waiver, center), slate(2), {0: 1}, 1, {5: 1})
+        self.assertEqual(optimize(ir_only, 1)["points"], 99)
+        active_center = player(5, [0, 0], status="ROSTER", slot=12, pos=5, protected=True)
+        problem = replace(ir_only, players=(*ir_only.players, active_center), roster_limit=2)
+        self.assertEqual(optimize(problem, 1)["points"], 18)
         contingent = optimize(problem, 1, allow_waivers=True)
         self.assertEqual(contingent["points"], 41)
         self.assertEqual(contingent["days"][0]["adds"], [])

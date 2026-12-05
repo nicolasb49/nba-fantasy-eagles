@@ -7,7 +7,7 @@ import numpy as np
 from foundation.http import SourceError
 from streaming.espn import NBA_TIME, acquisition_budget
 from streaming.optimizer import Day, Player, Problem, WinTarget, optimize
-from streaming.planner import build_problem, build_report, matchup_days, projected_games, public_plan
+from streaming.planner import matchup_days, projected_games, public_plan
 from .espn import (ScoringWindow, banked_points, opponent_in, recent_results,
                    scoring_date, scoring_rules)
 from .simulation import GameProjection, lineup_total, outcome, simulation_draws
@@ -161,18 +161,17 @@ def upcoming_preview(current, upcoming, team_id, now, slots, profiles, events, g
     return result
 
 
-def current_preview(current, team_id, pool, forecasts, events, games, profiles, fractions, now):
+def current_preview(planning, team_id, profiles, fractions):
+    current, now = planning.matchup, planning.now
+    pool, events, games = planning.pool, planning.events, planning.games
+    problem, streaming, hold = planning.problem, planning.points_plan, planning.hold
     window = ScoringWindow(current.number, current.first_day, current.last_day, current.pairing)
     quantum, tiebreak = scoring_rules(current.settings, window, team_id)
     opponent = opponent_in(current.pairing, team_id)
     opp_entries = espn_roster(current.teams[opponent])
     if current.roster.keys() & opp_entries.keys():
         raise SourceError("ESPN reports a player on both sides. Refresh after the roster update")
-    owned = {pid for team in current.teams.values() for pid in espn_roster(team)}
-    pool = [row for row in pool if row["status"] == "ROSTER" or row["player_id"] not in owned]
     our_banked, opp_banked = (banked_points(current.pairing, owner) for owner in (team_id, opponent))
-    problem, eligible = build_problem(current, pool, forecasts, events, games, now)
-    streaming = build_report(current, problem, eligible)
     opp_days = matchup_days(replace(current, roster=opp_entries), games, now,
                              current.settings["rosterSettings"])
     opp_projection = projections_for(opp_entries, events, opp_days, games, now)
@@ -193,14 +192,13 @@ def current_preview(current, team_id, pool, forecasts, events, games, profiles, 
     opponent_keys = result_keys(opp_lineup)
     opp_total = opp_banked + lineup_total(draws, [*opponent_keys, *opp_partial], size)
     own_fixed = our_banked + lineup_total(draws, our_partial, size)
-    hold = optimize(problem, 0)
     hold_keys = result_keys(hold)
     locked = [(day.date, pid) for day in problem.days for pid in day.frozen
               if (day.date, pid) in hold_keys]
     locks_total = lineup_total(draws, locked, size)
     cap = acquisition_budget(current)
-    plans = {key: plan for key, plan in streaming["plans"].items() if plan}
-    solver_status = "no signing capacity"
+    plans = {key: dict(plan) for key, plan in streaming["plans"].items() if plan}
+    solver_status = "no signing capacity" if cap.usable == 0 else "no remaining move window"
     if cap.usable != 0 and any(day.can_move for day in problem.days):
         target = WinTarget(
             opp_total[:SEARCH] - own_fixed[:SEARCH] - locks_total[:SEARCH] +

@@ -1,5 +1,7 @@
 """Generate advisory roster recommendations. Run with python -m recommendations."""
 import argparse
+from collections import Counter
+from contextlib import closing
 import csv
 from datetime import datetime
 import json
@@ -7,7 +9,8 @@ from pathlib import Path
 import sqlite3
 from zoneinfo import ZoneInfo
 
-from season_strategy.io import matching_valuations
+from foundation.league import healthy_on_ir, primary_position_caps
+from season_strategy.io import valuations_for_snapshot
 
 POSITION_NAMES = {0: "PG", 1: "SG", 2: "SF", 3: "PF", 4: "C", 5: "G", 6: "F"}
 HORIZONS = (7, 14)
@@ -87,6 +90,8 @@ def _risk(candidate, dropped, gain_7, gain_14):
                 break
     if gain_7 > 0 and gain_14 < 0:
         risks.append("the short-term schedule advantage reverses over 14 days")
+    if candidate["status"] == "WAIVERS":
+        risks.append("The replacement is conditional on the waiver claim clearing.")
     risks.append("the 14-day comparison is not a season-long forecast")
     if len(risks) == 1:
         risks.append("NBA role, availability and schedule can change after this snapshot")
@@ -160,6 +165,20 @@ def _make_pair(candidate, dropped):
 def build_recommendations(roster, available, settings, backtest, snapshot, as_of, season_holds=()):
     """Rank feasible replacement pairs and return supporting hold/watchlist decisions."""
     protected = {row["player_id"]: row for row in season_holds}
+    roster_settings = settings.get("rosterSettings", {})
+    caps = primary_position_caps(roster_settings)
+    counts = Counter(p.get("primary_position") for p in roster if p.get("slot") != 13)
+    ir_blocked = any(healthy_on_ir(p.get("slot"), p.get("injury_status")) for p in roster)
+
+    def replacement(candidate, dropped):
+        add_position, drop_position = (p.get("primary_position") for p in (candidate, dropped))
+        if caps and (None in counts or add_position is None):
+            return None
+        if any(counts[pos] + (add_position == pos) - (drop_position == pos) > cap
+               for pos, cap in caps.items()):
+            return None
+        return _make_pair(candidate, dropped)
+
     forecast_roster = [p for p in roster if p["forecasts"].get(14)]
     weaknesses = []
     for player in sorted(forecast_roster, key=lambda p: _number(p["forecasts"][14], "forecast"))[:5]:
@@ -180,15 +199,17 @@ def build_recommendations(roster, available, settings, backtest, snapshot, as_of
                      "One of the roster's lowest available 14-day projections."),
         })
 
-    safe_roster = [p for p in roster if not _is_injured(p)
+    safe_roster = [p for p in roster if not ir_blocked and not _is_injured(p)
                    and p["player_id"] not in protected
+                   and not p.get("drop_blocked")
+                   and p.get("slot") != 13
                    and all(p["forecasts"].get(h) for h in HORIZONS)]
     pairs_by_candidate = {}
     for candidate in available:
         if _is_injured(candidate) or not all(candidate["forecasts"].get(h) for h in HORIZONS):
             continue
         for dropped in safe_roster:
-            pair = _make_pair(candidate, dropped)
+            pair = replacement(candidate, dropped)
             current = pairs_by_candidate.get(candidate["player_id"])
             if pair and (current is None or pair["_priority"] > current["_priority"]):
                 pairs_by_candidate[candidate["player_id"]] = pair
@@ -213,7 +234,7 @@ def build_recommendations(roster, available, settings, backtest, snapshot, as_of
             continue
         best = None
         for dropped in safe_roster:
-            pair = _make_pair(candidate, dropped)
+            pair = replacement(candidate, dropped)
             if pair and (best is None or pair["_priority"] > best["_priority"]):
                 best = pair
         if best:
@@ -259,8 +280,13 @@ def build_recommendations(roster, available, settings, backtest, snapshot, as_of
         row = player["forecasts"].get(14)
         if player["player_id"] in protected:
             later = protected[player["player_id"]]
-            reason = (f"Hold for the season: removing this player loses "
-                      f"{later['remaining_lineup_value']:.1f} projected usable lineup points.")
+            if "remaining_lineup_value" in later:
+                reason = (f"Hold for the season: removing this player loses "
+                          f"{later['remaining_lineup_value']:.1f} projected usable lineup points.")
+            else:
+                reason = "The prior season valuation for this roster protects this player. Refresh for new season estimates."
+        elif player.get("drop_blocked") or player.get("slot") == 13:
+            reason = "Hold: ESPN roster status, an IR slot or missing transaction data blocks a verified drop."
         elif _is_injured(player):
             reason = "Hold: injury status can suppress the near-term projection; reassess when clarified."
             if row and row.get("next_game_play_probability") not in (None, ""):
@@ -283,7 +309,6 @@ def build_recommendations(roster, available, settings, backtest, snapshot, as_of
         })
 
     acquisition = settings.get("acquisitionSettings", {})
-    roster_settings = settings.get("rosterSettings", {})
     lineup_slots = roster_settings.get("lineupSlotCounts", {})
     constraints = {
         "acquisition_type": acquisition.get("acquisitionType"),
@@ -299,8 +324,9 @@ def build_recommendations(roster, available, settings, backtest, snapshot, as_of
         "roster_size": len(roster),
         "lineup_slots": {str(k): int(v) for k, v in lineup_slots.items() if int(v) > 0},
         "position_limits_raw": roster_settings.get("positionLimits", {}),
-        "note": ("This report evaluates standalone replacements. The Streaming view retrieves "
-                 "live signing capacity and applies lineup and roster constraints."),
+        "acquisition_blocked_by_ir": ir_blocked,
+        "note": ("Resolve the healthy player in IR on ESPN before adding." if ir_blocked else
+                 "Streaming verifies live signing capacity and applies lineup constraints."),
     }
 
     historical = {}
@@ -363,16 +389,22 @@ def _read_forecasts(path, expected_date):
     return indexed
 
 
-def _players(rows, forecasts):
+def _players(rows, forecasts, settings):
     result = []
     for row in rows:
-        pid = row[0]
+        pid = row["player_id"]
+        blocked = row["meta_player_id"] is None or bool(row["roster_locked"]) or bool(row["lineup_locked"])
+        if settings.get("isUsingUndroppableList", True) and row["droppable"] != 1:
+            blocked = True
         result.append({
             "player_id": pid,
-            "player": row[1],
-            "status": row[2],
-            "eligible_slots": json.loads(row[3] or "[]"),
-            "injury_status": row[4],
+            "player": row["player"],
+            "status": row["status"],
+            "slot": row["slot"],
+            "eligible_slots": json.loads(row["positions_json"] or "[]"),
+            "injury_status": row["injury_status"],
+            "primary_position": row["default_position"],
+            "drop_blocked": blocked,
             "report": forecasts.get(pid, {}).get(14, {}).get("report", ""),
             "forecasts": forecasts.get(pid, {}),
         })
@@ -385,8 +417,9 @@ def _load(args, as_of):
     if not forecast_path.is_file() or not report_path.is_file():
         raise FileNotFoundError("Run python -m forecast first to create players.csv and evaluation.json")
     forecasts = _read_forecasts(forecast_path, as_of)
-    with sqlite3.connect(args.db.resolve().as_uri() + "?mode=ro", uri=True) as db:
+    with closing(sqlite3.connect(args.db.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         db.row_factory = sqlite3.Row
+        db.execute("BEGIN")
         snap = db.execute("""
             SELECT id, observed_at, league_id, team_id, season, period, settings_json
             FROM league_snapshots
@@ -395,11 +428,24 @@ def _load(args, as_of):
             """, (args.league_id, args.team_id, args.season)).fetchone()
         if snap is None:
             raise ValueError("No matching league snapshot; run python -m foundation league")
-        rows = db.execute("""
-            SELECT player_id, player, status, positions_json, injury_status
-            FROM fantasy_players WHERE snapshot_id=? ORDER BY status, player
+        metadata = db.execute("""
+            SELECT 1 FROM sqlite_master WHERE type='table' AND name='fantasy_stream_players'
+        """).fetchone()
+        if metadata:
+            rows = db.execute("""
+                SELECT p.*, s.player_id AS meta_player_id, s.default_position, s.droppable,
+                       s.roster_locked, s.lineup_locked
+                FROM fantasy_players p LEFT JOIN fantasy_stream_players s USING (snapshot_id, player_id)
+                WHERE p.snapshot_id=? ORDER BY p.status, p.player
             """, (snap["id"],)).fetchall()
-    players = _players(rows, forecasts)
+        else:
+            rows = db.execute("""
+                SELECT p.*, NULL AS meta_player_id, NULL AS default_position, NULL AS droppable,
+                       NULL AS roster_locked, NULL AS lineup_locked
+                FROM fantasy_players p WHERE p.snapshot_id=? ORDER BY p.status, p.player
+            """, (snap["id"],)).fetchall()
+    settings = json.loads(snap["settings_json"])
+    players = _players(rows, forecasts, settings.get("rosterSettings", {}))
     roster = [p for p in players if p["status"] == "ROSTER"]
     available = [p for p in players if p["status"] in ("FREEAGENT", "WAIVERS")]
     backtest = json.loads(report_path.read_text())
@@ -409,14 +455,34 @@ def _load(args, as_of):
                         or row.get("league_snapshot_id") != str(snap["id"])
                         for horizons in forecasts.values() for row in horizons.values()):
         raise ValueError("Forecasts must match the latest league snapshot; regenerate forecasts first")
-    valuations = matching_valuations(getattr(args, "valuations", None), snap["id"],
-                                     stamp, args.team_id)
-    forecast_plan = valuations["season_strategy"] if valuations else {}
+    if "forecast_at" in backtest and (backtest["forecast_at"], backtest["league_snapshot_id"]) != (stamp, snap["id"]):
+        raise ValueError("Forecast rows and evaluation came from different runs")
+    current = datetime.fromisoformat(stamp)
+    if current.tzinfo is None:
+        raise ValueError("The forecast timestamp requires a timezone")
+    valuations = valuations_for_snapshot(getattr(args, "valuations", None), snap["id"], args.team_id)
+    forecast_plan = {}
+    season_holds = []
+    if valuations:
+        earlier = valuations.get("forecast_at")
+        if earlier == stamp:
+            forecast_plan = valuations["season_strategy"]
+            season_holds = forecast_plan["holds"]
+        elif earlier:
+            try:
+                old = datetime.fromisoformat(earlier)
+            except (TypeError, ValueError):
+                old = None
+            nba_time = ZoneInfo("America/New_York")
+            if old and old.tzinfo and old <= current and old.astimezone(nba_time).date().isoformat() == as_of:
+                # Preserve conservative roster protections without attaching superseded estimates.
+                season_holds = [{"player_id": row["player_id"]}
+                                for row in valuations["season_strategy"]["holds"]]
     report = build_recommendations(
-        roster, available, json.loads(snap["settings_json"]), backtest,
+        roster, available, settings, backtest,
         {"league_id": snap["league_id"], "team_id": snap["team_id"],
          "season": snap["season"], "period": snap["period"],
-         "observed_at": snap["observed_at"]}, as_of, forecast_plan.get("holds", ()))
+         "observed_at": snap["observed_at"]}, as_of, season_holds)
     report.update(forecast_at=stamp, league_snapshot_id=snap["id"],
                   generated_at=datetime.now(ZoneInfo("UTC")).isoformat())
     if forecast_plan:

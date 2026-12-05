@@ -3,12 +3,18 @@ from dataclasses import replace
 from datetime import datetime, time, timedelta, timezone
 
 from foundation.http import SourceError
+from foundation.league import healthy_on_ir, primary_position_caps
 from .espn import NBA_TIME, acquisition_budget
 from .optimizer import Day, Player, Problem, optimize
 
 SLOT_NAMES = {0: "PG", 1: "SG", 2: "SF", 3: "PF", 4: "C", 5: "G", 6: "F",
               7: "SG/SF", 8: "G/F", 9: "PF/C", 10: "F/C", 11: "Utility"}
 LOCK_TYPES = {"FIRSTGAME_SCORINGPERIOD", "INDIVIDUAL_GAME"}
+
+
+def requires_ir_clearance(roster):
+    return any(healthy_on_ir(entry["lineupSlotId"], entry["playerPoolEntry"]["player"].get("injuryStatus"))
+               for entry in roster.values())
 
 
 def as_datetime(value):
@@ -18,6 +24,7 @@ def as_datetime(value):
 def matchup_days(matchup, games, now, roster_settings):
     today = now.astimezone(NBA_TIME).date()
     lineup_lock = roster_settings["lineupLocktimeType"]
+    ir_blocked = requires_ir_clearance(matchup.roster)
     days = []
     for offset in range(matchup.last_day - matchup.current_day + 1):
         day = today + timedelta(days=offset)
@@ -26,7 +33,7 @@ def matchup_days(matchup, games, now, roster_settings):
         deadline = min((game["tipoff"] for game in schedule), default=fallback)
         # Transactions are planned before the first league game even under individual locks.
         movable = (deadline > now and matchup.current_day + offset >= matchup.transaction_day
-                   and not matchup.transactions_locked)
+                   and not matchup.transactions_locked and not ir_blocked)
         frozen = {}
         lock_all = offset == 0 and deadline <= now and lineup_lock == "FIRSTGAME_SCORINGPERIOD"
         if offset == 0:
@@ -83,8 +90,8 @@ def build_problem(matchup, pool, forecasts, events, games, now):
     slots = {slot: cap for slot, cap in configured.items() if slot in SLOT_NAMES}
     if not slots or set(configured).difference({*SLOT_NAMES, 12, 13}):
         raise SourceError("ESPN uses unsupported lineup slots")
-    caps = {int(pos): int(cap) for pos, cap in roster_settings["positionLimits"].items()
-            if int(cap) >= 0}
+    caps = primary_position_caps(roster_settings)
+    undroppables = roster_settings.get("isUsingUndroppableList", True)
     roster_limit = sum(slots.values()) + configured.get(12, 0)
     live_slots = {pid: row["lineupSlotId"] for pid, row in matchup.roster.items()}
     snapshot_slots = {p["player_id"]: p["slot"] for p in pool if p["status"] == "ROSTER"}
@@ -113,7 +120,7 @@ def build_problem(matchup, pool, forecasts, events, games, now):
         if entry is not None:
             can_drop = (pid in rates and row["slot"] != 13 and not injured
                         and row["injury_status"] in (None, "", "ACTIVE", "HEALTHY", "NORMAL")
-                        and roster_player.get("droppable", row["droppable"]) == 1
+                        and (not undroppables or roster_player.get("droppable", row["droppable"]) == 1)
                         and pid not in matchup.pending_players)
             initial.append(Player(pid, row["player"], "ROSTER", row["positions"], pos,
                                   row["slot"], not can_drop, not frozen, None,
@@ -137,8 +144,9 @@ def build_problem(matchup, pool, forecasts, events, games, now):
                                      forecast.get("opportunity", "")))
 
     if (not initial or sum(not p.injured_reserve for p in initial) > roster_limit
-            or caps and any(p.position is None for p in initial)
-            or any(sum(p.position == pos for p in initial) > cap for pos, cap in caps.items())):
+            or caps and any(p.position is None for p in initial if not p.injured_reserve)
+            or any(sum(p.position == pos for p in initial if not p.injured_reserve) > cap
+                   for pos, cap in caps.items())):
         raise SourceError("The current ESPN roster cannot be reconciled with the configured slot limits")
     best_free_agent = max((rates[p.id] for p in candidates
                            if p.status == "FREEAGENT" and p.id in rates), default=-float("inf"))
@@ -215,16 +223,18 @@ def public_plan(label, result, baseline):
             "optimal": result["optimal"], "risks": list(dict.fromkeys(risks)), "days": daily}
 
 
-def build_report(matchup, problem, eligible_count):
+def build_report(matchup, problem, eligible_count, *, hold=None):
     cap = acquisition_budget(matchup)
-    hold = optimize(problem, 0)
+    if hold is None:
+        hold = optimize(problem, 0)
     if hold is None:
         raise SourceError("The roster and lineup constraints prevented a feasible hold baseline")
-    best_found = optimize(problem, cap.usable) if cap.usable != 0 else hold
+    can_move = cap.usable != 0 and any(day.can_move for day in problem.days)
+    best_found = optimize(problem, cap.usable) if can_move else hold
     choices = {"optimizer": best_found or hold, "hold": hold}
     labels = {"optimizer": "Best free-agent plan" if best_found else "Hold while optimizer is unavailable",
               "hold": "Hold the current roster"}
-    if cap.usable != 0:
+    if can_move:
         choices["wait"] = optimize(problem, cap.usable, first_day="wait")
         choices["immediate"] = optimize(problem, cap.usable, first_day="now")
         labels.update(wait="Wait until a later day", immediate="Use an add today")
@@ -249,7 +259,9 @@ def build_report(matchup, problem, eligible_count):
             decision = "Hold the roster. The optimizer did not return a feasible alternative."
         elif cap.usable == 0:
             decision = "Hold the roster. ESPN has no acquisitions available for new moves."
-        elif not any(day.can_move for day in problem.days):
+        elif requires_ir_clearance(matchup.roster):
+            decision = "Hold the roster. ESPN requires an eligible player in each occupied IR slot before adding."
+        elif not can_move:
             decision = "Hold the roster. The remaining scoring days are closed to acquisitions."
         else:
             decision = "Hold the roster. The eligible additions offer no projected lineup gain."

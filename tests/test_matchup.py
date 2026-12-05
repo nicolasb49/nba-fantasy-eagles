@@ -120,7 +120,10 @@ class SimulationTests(unittest.TestCase):
                                  "away": {"pointsByScoringPeriod": a}})
         self.assertEqual(scoreboard_replay(schedule, 3)["matches"], 0)
         self.assertEqual(scoreboard_replay(schedule, 4)["matches"], 5)
-        self.assertLess(scoreboard_replay(schedule, 5)["brier"], .01)
+        result = scoreboard_replay(schedule, 5)
+        self.assertLess(result["brier"], .01)
+        self.assertEqual(result["leader_brier"], 0.)
+        self.assertEqual(result["even_brier"], .25)
 
 
 class WinOptimizationTests(unittest.TestCase):
