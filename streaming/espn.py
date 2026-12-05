@@ -109,7 +109,15 @@ def read_matchup(season, league_id, team_id, now, get=fetch, headers=None):
     totals = counters["matchupAcquisitionTotals"]
     # ESPN omits an individual matchup key when usage is zero.
     used = int(totals.get(str(matchup), 0))
-    pending_adds, pending_players = _pending(data["transactions"], team_id, last)
+    transactions = data.get("transactions")
+    if transactions is None:
+        # ESPN can omit this view in the combined response, including on an empty day.
+        activity = get(url + f"?view=mTransactions2&scoringPeriodId={current}", headers)
+        if (activity["id"] != league_id or activity["seasonId"] != season
+                or activity["scoringPeriodId"] != current):
+            raise SourceError("ESPN returned transactions for a different league or scoring day")
+        transactions = activity.get("transactions", [])
+    pending_adds, pending_players = _pending(transactions, team_id, last)
     roster = {int(row["playerId"]): row for row in team["roster"]["entries"]}
     return Matchup(
         matchup, current, first, last, status["transactionScoringPeriod"],

@@ -1,0 +1,157 @@
+"""Refresh and evaluate the Fantasy Eagles decision pipeline on a local schedule."""
+import argparse
+from contextlib import closing
+from datetime import datetime
+import fcntl
+import json
+import os
+from pathlib import Path
+import plistlib
+import sqlite3
+import subprocess
+import sys
+from tempfile import NamedTemporaryFile, TemporaryDirectory
+
+from foundation import store
+from .digest import DEFAULT_ZONE, daily_summary, markdown
+from .history import NBA, archive, connect, reconcile
+from .metrics import evaluate
+
+
+ROOT = Path(__file__).resolve().parents[1]
+LABEL = "local.nba-fantasy-eagles.learning"
+
+
+def atomic_text(path, contents):
+    with NamedTemporaryFile("w", dir=path.parent, encoding="utf-8", delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            stream.write(contents)
+            stream.close()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def run_step(module, *args):
+    print(f"Running {module}", flush=True)
+    result = subprocess.run([sys.executable, "-m", module, *map(str, args)], cwd=ROOT,
+                            capture_output=True, text=True, timeout=3600, check=False)
+    if result.returncode:
+        raise ValueError(f"{module} failed (exit {result.returncode}): "
+                         f"{(result.stderr or result.stdout)[-3500:].strip()}")
+    if module != "forecast" and result.stdout:
+        print(result.stdout.strip(), flush=True)
+
+
+def refresh(args):
+    folder = args.data_dir
+    db_path = folder / "fantasy.sqlite"
+    db_arg = ["--db", db_path]
+    if not args.skip_sync:
+        run_step("foundation", "all", *db_arg)
+    if not db_path.is_file():
+        raise ValueError("Sync the ESPN database before refreshing forecasts")
+    with closing(store.connect(db_path)) as db:
+        db.row_factory = sqlite3.Row
+        connect(db)
+        now = datetime.now(NBA)
+        reconcile(db, now)
+        metrics = evaluate(db, now.date())
+        with TemporaryDirectory(prefix=".learning-", dir=folder) as temp:
+            stage = Path(temp)
+            forecasts = stage / "forecasts"
+            published = folder / "forecasts"
+            assess = ["--assess-retraining"] if (args.assess_retraining or metrics["assess_retraining"]) else []
+            run_step("forecast", *db_arg, "--out", forecasts,
+                     "--model-cache", published / "model.joblib", *assess)
+            report_args = [*db_arg, "--forecasts", forecasts]
+            valuations = folder / "trades.json"
+            errors = []
+            if not args.skip_sync:
+                try:
+                    run_step("trades", *report_args, "--out", stage / "trades.json")
+                    valuations = stage / "trades.json"
+                except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+                    errors.append(str(exc))
+            recommendations = stage / "recommendations.json"
+            run_step("recommendations", *report_args, "--out", recommendations,
+                     "--valuations", valuations)
+            report = json.loads(recommendations.read_text())
+            archive(db, forecasts, report)
+            published.mkdir(exist_ok=True)
+            for path in forecasts.iterdir():
+                path.replace(published / path.name)
+            recommendations.replace(folder / recommendations.name)
+            if valuations.parent == stage:
+                valuations.replace(folder / valuations.name)
+                valuations = folder / valuations.name
+            summary = daily_summary(db, datetime.now(DEFAULT_ZONE), DEFAULT_ZONE)
+            atomic_text(folder / "daily-summary.md", markdown(summary))
+            print(markdown(summary), flush=True)
+            if args.reports:
+                for module in ("streaming", "matchup"):
+                    extra = ["--valuations", valuations] if module == "streaming" else []
+                    try:
+                        run_step(module, *db_arg, "--forecasts", published,
+                                 "--out", folder / f"{module}.json", *extra)
+                    except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+                        errors.append(str(exc))
+            if errors:
+                details = "\n".join(errors)
+                raise ValueError(f"Core forecasts and advice were published. Extra reports failed:\n{details}")
+
+
+def launch_agent(folder):
+    """Emit a launchd job using the currently selected Python interpreter."""
+    return plistlib.dumps({
+        "Label": LABEL,
+        "ProgramArguments": [sys.executable, "-m", "learning", "--data-dir", str(folder)],
+        "WorkingDirectory": str(ROOT),
+        "RunAtLoad": True,
+        "StartCalendarInterval": {"Minute": 15},
+        "StandardOutPath": str(folder / "learning.log"),
+        "StandardErrorPath": str(folder / "learning.log"),
+    })
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("refresh", "launch-agent"), nargs="?", default="refresh")
+    parser.add_argument("--data-dir", type=Path,
+                        default=Path(os.environ.get("FANTASY_DATA_DIR", ROOT / "data")))
+    parser.add_argument("--skip-sync", action="store_true", help="Forecast from existing observations")
+    parser.add_argument("--assess-retraining", action="store_true",
+                        help="Request a challenger assessment when fresh outcomes support it")
+    parser.add_argument("--reports", action="store_true", help="Also generate streaming and matchup reports")
+    args = parser.parse_args()
+    args.data_dir = args.data_dir.expanduser().resolve()
+    if args.action == "launch-agent":
+        sys.stdout.buffer.write(launch_agent(args.data_dir))
+        return 0
+    os.umask(0o077)
+    args.data_dir.mkdir(parents=True, exist_ok=True)
+    with (args.data_dir / "learning.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("A learning refresh is already running.", file=sys.stderr)
+            return 1
+        status_file = args.data_dir / "learning-status.json"
+        status = {"started_at": datetime.now(DEFAULT_ZONE).isoformat()}
+        atomic_text(status_file, json.dumps({**status, "state": "running"}) + "\n")
+        exit_code = 0
+        try:
+            refresh(args)
+            status["state"] = "completed"
+        except (ValueError, KeyError, TypeError, OSError, sqlite3.Error, subprocess.TimeoutExpired) as exc:
+            status.update(state="failed", error=str(exc))
+            print(str(exc), file=sys.stderr)
+            exit_code = 1
+        status["finished_at"] = datetime.now(DEFAULT_ZONE).isoformat()
+        atomic_text(status_file, json.dumps(status, indent=2) + "\n")
+    return exit_code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

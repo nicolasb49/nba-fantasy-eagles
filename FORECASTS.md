@@ -9,7 +9,9 @@ python3 -m forecast
 python3 -m unittest discover -s tests
 ```
 
-The command trains from SQLite and writes `data/forecasts/players.csv`, `daily_games.csv`, `injury_watch.csv` and `evaluation.json`. Each forecast covers today through day 6 or day 13, using the America/New_York basketball calendar. Filter the forecast on `availability=ROSTER` for team 5 or on `emerging_candidate=True` for free agents and waiver players with a role or production signal and a clear availability screen. Rank candidates within one horizon. A player needs a current-season box-score record in the preceding 28 days to receive a points estimate. The injury watch includes identified reports for players without projections. The daily-game export covers projected NBA players across the league, including opponent rosters, and contains the expected points and play estimate for each unstarted game from the 14-day model. The streaming and matchup planners verify the forecast timestamp and league snapshot ID across both forecast files.
+The command uses the locally fitted model or initializes one from SQLite, then writes `data/forecasts/players.csv`, `daily_games.csv`, `injury_watch.csv` and `evaluation.json`. Each forecast covers today through day 6 or day 13, using the America/New_York basketball calendar. Filter the forecast on `availability=ROSTER` for team 5 or on `emerging_candidate=True` for free agents and waiver players with a role or production signal and a clear availability screen. Rank candidates within one horizon. A player needs a current-season box-score record in the preceding 28 days to receive a points estimate. The injury watch includes identified reports for players without projections. The daily-game export covers projected NBA players across the league, including opponent rosters, and contains the expected points and play estimate for each unstarted game from the 14-day model. The streaming and matchup planners verify the forecast timestamp and league snapshot ID across both forecast files.
+
+See [Continuous learning and alerts](LEARNING.md) for forecast history, live calibration, model reuse and challenger promotion.
 
 ## Target and evidence
 

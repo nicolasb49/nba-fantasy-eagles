@@ -2,6 +2,7 @@
 import argparse
 from contextlib import closing
 from datetime import datetime
+import fcntl
 import json
 from pathlib import Path
 import sqlite3
@@ -17,6 +18,7 @@ from sklearn.preprocessing import StandardScaler
 from .opportunity import (FRESHNESS, PRESSURE, SEVERITY, SUSTAINABLE, TEMPORARY,
                           WATCH, InjuryHistory, injury_watch, prepare_boxes)
 from .opportunity_backtest import OpportunityModel
+from .model_cache import load_cache, save_cache, refresh_models
 
 STAT = {0:"pts", 1:"blk", 2:"stl", 3:"ast", 6:"reb", 11:"turnovers",
         14:"fga", 15:"ftm", 16:"fta", 17:"three_pm"}
@@ -28,14 +30,19 @@ EXTENDED_FEATURES = [*FEATURES, "ewm5_fp", "volatility15", "shift_fp_z",
 CHANGE_THRESHOLD = 1.5
 
 
-def score(frame, rules):
+def scoring_weights(rules):
     if rules["scoringType"] != "H2H_POINTS":
         raise ValueError("A points league is required")
-    total = pd.Series(0., index=frame.index)
     for item in rules["scoringItems"]:
         if item.get("pointsOverrides") or item.get("isReverseItem"):
             raise ValueError("Unsupported scoring override")
-        total += frame[STAT[item["statId"]]] * item["points"]
+        yield STAT[item["statId"]], item["points"]
+
+
+def score(frame, rules):
+    total = pd.Series(0., index=frame.index)
+    for column, weight in scoring_weights(rules):
+        total += frame[column] * weight
     return total.mask(frame.dnp.astype(bool), 0.)
 
 
@@ -93,9 +100,11 @@ def profile(rows, days, cutoff):
                 role_shift=role_shift, production_shift=production_shift)
 
 
-def samples(games, players, today, horizons=(7,14)):
+def samples(games, players, today, horizons=(7,14), live_only=False):
     records = []
     for season, sg in games.groupby("season"):
+        if live_only and season != games.season.max():
+            continue
         calendar = {}
         for team in set(sg.home_id) | set(sg.away_id):
             teamgames = sg[(sg.home_id==team)|(sg.away_id==team)]
@@ -103,7 +112,7 @@ def samples(games, players, today, horizons=(7,14)):
                               np.sort(teamgames.loc[teamgames.status=="STATUS_SCHEDULED","day"].values))
         seasonrows = players[players.season==season]
         last = min(today, int(sg.loc[sg.final==1,"day"].max())+1)
-        origins = list(range(int(sg.day.min())+7,last,7))
+        origins = [] if live_only else list(range(int(sg.day.min())+7,last,7))
         if season==games.season.max():
             origins.append(today)
         for pid, rows in seasonrows.groupby("player_id"):
@@ -134,7 +143,7 @@ def models():
                 min_samples_leaf=60,early_stopping=False,random_state=42)}
 
 
-def model_predictions(train, other, features=FEATURES, half_life_days=None):
+def fit_models(train, features=FEATURES, half_life_days=None):
     train = train[train.games>0]
     weights = None
     if half_life_days is not None:
@@ -147,8 +156,13 @@ def model_predictions(train, other, features=FEATURES, half_life_days=None):
             fit_options["ridge__sample_weight" if name == "ridge"
                          else "sample_weight"] = weights
         model.fit(train[features],train.target/train.games,**fit_options)
-        result[name] = model.predict(other[features])
+        result[name] = model
     return result
+
+
+def model_predictions(train, other, features=FEATURES, half_life_days=None):
+    return {name: model.predict(other[features])
+            for name, model in fit_models(train, features, half_life_days).items()}
 
 
 def predictions(train, other):
@@ -231,10 +245,38 @@ def volatility_interval_radii(calibration_volatility, errors, forecast_volatilit
     }
 
 
-def evaluate(rows, opportunity_model=None):
+def baseline_rates(rows, config):
+    if config["estimator"] is not None:
+        return config["estimator"].predict(rows[FEATURES])
+    return rows[{"last5": "recent", "last15": "long"}[config["selected"]]].to_numpy()
+
+
+def predict_live(live, config):
+    live = live.copy()
+    live["forecast"] = baseline_rates(live, config) * live.games
+    personalized = config["cutpoints"] is not None
+    if personalized:
+        live["uncertainty_group"] = volatility_groups(live.volatility15, config["cutpoints"])
+        radii = live["uncertainty_group"].map(config["group_radii"]).fillna(config["radius"])
+    else:
+        live["uncertainty_group"] = "pooled"
+        radii = config["radius"]
+    live["interval_method"] = "volatility-calibrated" if personalized else "pooled"
+    live["uncertainty_half_width"] = np.where(live.games, radii, 0)
+    live["lower80"] = live.forecast - live.uncertainty_half_width
+    live["upper80"] = live.forecast + live.uncertainty_half_width
+    return live
+
+
+def evaluate(rows, opportunity_model=None, test_start=None, fitted=None):
     past = rows[~rows.live]
     days = np.sort(past.day.unique())
     validation, calibration, test = days[[int(len(days)*p) for p in (.45,.64,.8)]]
+    if test_start is not None:
+        test = test_start
+        # Leave four weekly origins before the test for calibration and the horizon embargo.
+        eligible = days[days + int(rows.horizon.iloc[0]) <= test]
+        calibration = eligible[-4]
     def earlier(cut):
         return past[past.day+past.horizon<=cut]
     valid = earlier(calibration).query("day >= @validation")
@@ -243,7 +285,10 @@ def evaluate(rows, opportunity_model=None):
     cal = earlier(test).query("day >= @calibration")
     hold = past[past.day>=test]
     train = earlier(calibration)
-    pred = predictions(train, pd.concat([cal,hold,rows[rows.live]]))
+    other = pd.concat([cal, hold])
+    estimators = fit_models(train)
+    pred = {"last5": other.recent.to_numpy(), "last15": other.long.to_numpy()}
+    pred.update({name: model.predict(other[FEATURES]) for name, model in estimators.items()})
     scores = []
     for name, rates in pred.items():
         rate = rates[len(cal):len(cal)+len(hold)]
@@ -254,8 +299,6 @@ def evaluate(rows, opportunity_model=None):
     deviations = abs(cal.target-rates[:len(cal)]*cal.games)
     radius = conformal_radius(deviations)
     held = rates[len(cal):len(cal)+len(hold)]*hold.games
-    live = rows[rows.live].copy()
-    live["forecast"] = rates[len(cal)+len(hold):]*live.games
     horizon = int(rows.horizon.iloc[0])
     volatility_intervals = volatility_interval_radii(
         cal.volatility15, deviations, hold.volatility15)
@@ -275,18 +318,12 @@ def evaluate(rows, opportunity_model=None):
     selected_radii = candidate_radii if apply_personalized else np.full(len(hold), radius)
     selected_coverage = (abs(held-hold.target) <= selected_radii).mean()
     group_radii = volatility_intervals["group_radii"]
-    if apply_personalized:
-        live["uncertainty_group"] = volatility_groups(
-            live.volatility15, volatility_intervals["cutpoints"])
-        live_radii = live["uncertainty_group"].map(group_radii).fillna(radius).to_numpy()
-    else:
-        live["uncertainty_group"] = "pooled"
-        live_radii = np.full(len(live), radius)
-    live["interval_method"] = (
-        "volatility-calibrated" if apply_personalized else "pooled")
-    live["uncertainty_half_width"] = np.where(live.games, live_radii, 0)
-    live["lower80"] = np.where(live.games, live.forecast-live_radii, 0)
-    live["upper80"] = np.where(live.games, live.forecast+live_radii, 0)
+    config = dict(selected=winner, estimator=estimators.get(winner), radius=radius,
+                  cutpoints=volatility_intervals["cutpoints"] if apply_personalized else None,
+                  group_radii=group_radii)
+    if fitted is not None:
+        fitted.update(config)
+    live = predict_live(rows[rows.live], config)
     trend_check = {}
     for label, group in hold[hold.games>0].groupby("trend"):
         gain = group.target/group.games - (group.recent-group.delta_fp)
@@ -345,10 +382,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db",type=Path,default=Path("data/fantasy.sqlite"))
     parser.add_argument("--out",type=Path,default=Path("data/forecasts"))
+    parser.add_argument("--model-cache", type=Path, help="Local fitted model file (default: in --out)")
+    parser.add_argument("--assess-retraining", action="store_true",
+                        help="Compare a challenger against the active model on fresh, mature origins")
     args=parser.parse_args()
     now=datetime.now(ZoneInfo("America/New_York"))
     today=now.date().toordinal()-datetime(1970,1,1).toordinal()
     with closing(sqlite3.connect(args.db.resolve().as_uri()+"?mode=ro",uri=True)) as db:
+        db.execute("BEGIN")
         snap=db.execute("""SELECT id, scoring_json, observed_at FROM league_snapshots
             WHERE league_id=1099215579 AND team_id=5 AND season=2027
               AND julianday(observed_at) < julianday(?)
@@ -393,13 +434,25 @@ def main():
         opportunity = OpportunityModel(prepare_boxes(players), games, InjuryHistory(db))
         reports, feed_at = opportunity.live_reports(
             2027, pd.Timestamp(now), injury_pool, snap[2], recent_designations)
-        report = {"opportunity": {"injury_report_replay": opportunity.reported_game_check(),
-                                  "injury_feed_observed_at": feed_at}}
-    dataset=samples(games,players,today)
-    outputs=[]
-    for h,rows in dataset.groupby("horizon"):
-        live,report[int(h)]=evaluate(rows, opportunity)
-        outputs.append(live)
+        reported_game_check = opportunity.reported_game_check()
+    model_path = args.model_cache or args.out / "model.joblib"
+    cache_key = json.dumps(sorted(scoring_weights(json.loads(snap[1]))))
+    model_path.parent.mkdir(parents=True, exist_ok=True)
+    with model_path.with_suffix(model_path.suffix + ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        active = load_cache(model_path, cache_key)
+        if active and datetime.fromisoformat(active["version"]) > now:
+            parser.error("A newer model was initialized after this forecast started. Retry the forecast.")
+        cache, decision = refresh_models(
+            active, today, now, args.assess_retraining,
+            lambda: samples(games, players, today), evaluate, predict_live, opportunity)
+        if cache is not active:
+            save_cache(model_path, cache, cache_key)
+    report = {**cache["evaluation"], "model": {"version": cache["version"], "assessment": decision}}
+    report["opportunity"] = {"injury_report_replay": reported_game_check,
+                             "injury_feed_observed_at": feed_at}
+    live = samples(games, players, today, live_only=True)
+    outputs = [predict_live(rows, cache["models"][int(h)]) for h, rows in live.groupby("horizon")]
     daily = []
     contextual = opportunity.adjust_live(pd.concat(outputs), 2027, today, reports, daily)
     out = contextual.merge(pool.drop(columns="player"), on="player_id", how="inner")

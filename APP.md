@@ -19,16 +19,11 @@ Edit `.env` locally with both ESPN cookie values (`ESPN_S2` and `SWID`). Never s
 ## Start the app
 
 ```sh
-python -m foundation all
-python -m forecast
-python -m recommendations
-python -m streaming
-python -m matchup
-python -m trades
+python -m learning --reports
 streamlit run app.py --server.address 127.0.0.1
 ```
 
-Open the local URL printed by Streamlit (normally `http://127.0.0.1:8501`). The checked-in Streamlit config binds to `127.0.0.1` and disables usage telemetry. Refreshes are user initiated from the sidebar:
+Open the local URL printed by Streamlit (normally `http://127.0.0.1:8501`). The checked-in Streamlit config binds to `127.0.0.1` and disables usage telemetry. The hourly local refresh is described in [Continuous learning and alerts](LEARNING.md). The sidebar also supports manual refreshes:
 
 - **Sync data + update everything** collects ESPN/NBA data and rebuilds forecasts, recommendations, streaming plans, matchup simulations and trade valuations.
 - **Update forecasts only** uses the already-collected local database.
@@ -37,12 +32,13 @@ Open the local URL printed by Streamlit (normally `http://127.0.0.1:8501`). The 
 - **Refresh matchup analysis** in the **Matchup** tab also loads the live score and opponent lineups before comparing win chances.
 - **Refresh trade analysis** in the **Trades** tab updates the ESPN rosters, injury and game forecasts and recalculates both the valuations and suggested packages.
 
-Each step runs sequentially. A failure is shown in the app and stops later steps. Existing output files are retained; the dashboard warns when recommendations do not match today's date or latest roster snapshot. The app does not refresh on page load and does not submit ESPN transactions. SQLite, forecast files, recommendation reports, and cookies remain local and are ignored by Git.
+The app displays refresh failures and warns when recommendations do not match today's NBA date or latest roster snapshot. The app does not refresh on page load and does not submit ESPN transactions. SQLite, forecast files, recommendation reports, and cookies remain local and are ignored by Git.
 
 For a non-default data directory, set `FANTASY_DATA_DIR=/absolute/path` before starting Streamlit. The directory uses `fantasy.sqlite`, `forecasts/players.csv`, `forecasts/daily_games.csv`, `forecasts/injury_watch.csv`, `forecasts/evaluation.json`, `recommendations.json`, `streaming.json`, `matchup.json` and `trades.json`.
 
 ## Dashboard sections
 
+- **Daily summary** shows the top swap, players to watch, injury and rotation alerts, and observed outcomes for issued forecasts and advice.
 - **Roster overview:** current roster, 7-/14-day projected points and game counts, uncertainty bounds, injury designations, and lower-projection roster slots.
 - **League teams** shows the last sync time, all fantasy teams and roster counts. Choose a team or view all player assignments, lineup slots, position eligibility and ESPN injury designations.
 - **Add / Drop:** ranked alternatives, paired drop, positional fit, schedule-aware expected gain, forecast risks, league acquisition and lock settings, Holds, and Watchlist.

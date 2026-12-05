@@ -404,14 +404,21 @@ def _load(args, as_of):
     available = [p for p in players if p["status"] in ("FREEAGENT", "WAIVERS")]
     backtest = json.loads(report_path.read_text())
     first_forecast = next((row for horizons in forecasts.values() for row in horizons.values()), {})
+    stamp = first_forecast.get("forecast_at")
+    if not stamp or any(row.get("forecast_at") != stamp
+                        or row.get("league_snapshot_id") != str(snap["id"])
+                        for horizons in forecasts.values() for row in horizons.values()):
+        raise ValueError("Forecasts must match the latest league snapshot; regenerate forecasts first")
     valuations = matching_valuations(getattr(args, "valuations", None), snap["id"],
-                                     first_forecast.get("forecast_at"), args.team_id)
+                                     stamp, args.team_id)
     forecast_plan = valuations["season_strategy"] if valuations else {}
     report = build_recommendations(
         roster, available, json.loads(snap["settings_json"]), backtest,
         {"league_id": snap["league_id"], "team_id": snap["team_id"],
          "season": snap["season"], "period": snap["period"],
          "observed_at": snap["observed_at"]}, as_of, forecast_plan.get("holds", ()))
+    report.update(forecast_at=stamp, league_snapshot_id=snap["id"],
+                  generated_at=datetime.now(ZoneInfo("UTC")).isoformat())
     if forecast_plan:
         players_by_id = valuations["players"]
         targets = [{"player": players_by_id[str(row["add"])]["name"],

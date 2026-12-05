@@ -67,6 +67,19 @@ class EspnTests(unittest.TestCase):
         self.assertEqual(acquisition_budget(result).remaining, 1)
         self.assertEqual(acquisition_budget(result).usable, 0)
 
+        def empty_activity(url, headers):
+            query = parse_qs(urlsplit(url).query)
+            if query.get("view") == ["mTransactions2"]:
+                self.assertEqual(query["scoringPeriodId"], ["46"])
+                return {"id": 99, "seasonId": 2027, "scoringPeriodId": 46}
+            response = get(url, headers)
+            response.pop("transactions", None)
+            return response
+
+        result = read_matchup(2027, 99, 5, NOW, empty_activity, {})
+        self.assertEqual(result.pending_players, frozenset())
+        self.assertEqual(acquisition_budget(result).usable, 1)
+
     def test_short_and_long_matchups_and_season_cap(self):
         settings = {"acquisitionSettings": {**matchup().settings["acquisitionSettings"],
                                             "acquisitionLimit": 20}}

@@ -27,7 +27,7 @@ Current acquisition settings and lineup-lock settings are copied from the league
 
 The report includes the existing chronological held-out forecast MAE and historical trend persistence for both horizons. In the December 4, 2026 evaluation, held-out MAE was 16.81 points at 7 days (ridge) and 29.16 at 14 days (boosting); supported rises sustained gains in 76.6% and 77.1% of historical 7- and 14-day samples. The main forecast documentation describes the split, schedule approximation and uncertainty in detail.
 
-Local fantasy snapshots are too recent to reconstruct historical add/drop decisions, eligibility or acquisition capacity. The [rotation replay](FORECASTS.md#historical-evaluation) measures forecast and role-signal performance independently of roster transactions. Projected gains can change with game counts, injuries, trades, role changes and schedule revisions.
+The [continuous learning ledger](LEARNING.md#what-is-measured) compares each newly issued swap with the players’ subsequent box-score totals. Earlier decisions cannot be reconstructed from available snapshots. The [rotation replay](FORECASTS.md#historical-evaluation) measures forecast and role-signal performance independently of roster transactions. Projected gains can change with game counts, injuries, trades, role changes and schedule revisions.
 
 ## Multi-day streaming planner
 

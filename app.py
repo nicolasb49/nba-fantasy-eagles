@@ -15,6 +15,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from dashboard import combine_forecasts, league_rosters, player_history
+from learning.dashboard import read_learning, show_learning
 from season_strategy.dashboard import show_season
 from trades.dashboard import show_trades
 
@@ -29,6 +30,7 @@ RECOMMENDATION_PATH = DATA_DIR / "recommendations.json"
 STREAMING_PATH = DATA_DIR / "streaming.json"
 MATCHUP_PATH = DATA_DIR / "matchup.json"
 TRADES_PATH = DATA_DIR / "trades.json"
+LEARNING_STATUS_PATH = DATA_DIR / "learning-status.json"
 LEAGUE_ID = 1099215579
 TEAM_ID = 5
 SEASON = 2027
@@ -109,6 +111,20 @@ def _load_data(signature):
     }
 
 
+@st.fragment(run_every=60)
+def _daily_summary():
+    try:
+        with closing(sqlite3.connect(DB_PATH.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN")
+            learning = read_learning(db)
+        status = json.loads(LEARNING_STATUS_PATH.read_text()) if LEARNING_STATUS_PATH.is_file() else {}
+    except (OSError, sqlite3.Error, ValueError, KeyError) as exc:
+        st.error(f"Could not load learning history: {exc}")
+        return
+    show_learning(learning, status)
+
+
 def _run_commands(commands, title):
     with st.status(title, expanded=True) as status:
         for label, command in commands:
@@ -136,55 +152,26 @@ def _run_commands(commands, title):
     return True
 
 
-def _forecast_refresh_commands():
-    db_arg = ["--db", str(DB_PATH)]
-    forecast_arg = ["--db", str(DB_PATH), "--out", str(FORECAST_DIR)]
-    return [
-        ("Sync ESPN schedules, box scores, injuries and league", [
-            sys.executable, "-m", "foundation", "all", *db_arg]),
-        ("Train forecasts and evaluate held-out performance", [
-            sys.executable, "-m", "forecast", *forecast_arg]),
-    ]
-
-
-def _report_command(label, module, output):
-    command = [sys.executable, "-m", module, "--db", str(DB_PATH),
-               "--forecasts", str(FORECAST_DIR), "--out", str(output)]
-    if module in ("recommendations", "streaming"):
-        command.extend(["--valuations", str(TRADES_PATH)])
-    return label, command
+def _learning_command(label, *options):
+    return label, [sys.executable, "-m", "learning", "--data-dir", str(DATA_DIR), *options]
 
 
 def _refresh_all():
-    commands = [
-        *_forecast_refresh_commands(),
-        _report_command("Value players and optimize season rosters and trade packages", "trades", TRADES_PATH),
-        _report_command("Build advisory roster recommendations", "recommendations", RECOMMENDATION_PATH),
-        _report_command("Read live ESPN acquisition capacity and optimize streaming", "streaming", STREAMING_PATH),
-        _report_command("Simulate current and upcoming ESPN matchups", "matchup", MATCHUP_PATH),
-    ]
+    commands = [_learning_command("Sync ESPN, update forecasts and evaluate outcomes", "--reports")]
     if _run_commands(commands, "Refreshing data and predictions"):
         st.cache_data.clear()
         st.rerun()
 
 
 def _refresh_trades():
-    commands = [*_forecast_refresh_commands(),
-                _report_command("Value players and evaluate trade packages", "trades", TRADES_PATH)]
+    commands = [_learning_command("Sync ESPN and update forecasts, valuations and season strategy")]
     if _run_commands(commands, "Refreshing trade analysis"):
         st.cache_data.clear()
         st.rerun()
 
 
 def _refresh_predictions():
-    commands = [
-        ("Train forecasts and evaluate held-out performance", [
-            sys.executable, "-m", "forecast", "--db", str(DB_PATH),
-            "--out", str(FORECAST_DIR)]),
-        ("Build advisory roster recommendations", [
-            sys.executable, "-m", "recommendations", "--db", str(DB_PATH),
-            "--forecasts", str(FORECAST_DIR), "--out", str(RECOMMENDATION_PATH)]),
-    ]
+    commands = [_learning_command("Update forecasts, advice and outcomes", "--skip-sync")]
     if _run_commands(commands, "Updating predictions"):
         st.cache_data.clear()
         st.rerun()
@@ -469,7 +456,7 @@ st.caption("Local decision support for league 1099215579 | team 5 | 2026/27")
 
 with st.sidebar:
     st.subheader("Daily update")
-    st.caption("Refresh runs only when requested. It syncs ESPN data, then rebuilds forecasts and advice.")
+    st.caption("Run a refresh now or view the latest scheduled run in Daily summary.")
     if st.button("Sync data + update everything", type="primary", width="stretch"):
         _refresh_all()
     if st.button("Update forecasts only", width="stretch"):
@@ -520,9 +507,12 @@ with st.sidebar:
     if recommendation_stale:
         st.warning("Recommendations do not match today's date or latest roster snapshot.")
 
-roster_tab, league_tab, moves_tab, streaming_tab, matchup_tab, trades_tab, season_tab, emerging_tab, player_tab, backtest_tab = st.tabs([
-    "Roster overview", "League teams", "Add / Drop", "Streaming", "Matchup", "Trades", "Season strategy", "Emerging players",
+learning_tab, roster_tab, league_tab, moves_tab, streaming_tab, matchup_tab, trades_tab, season_tab, emerging_tab, player_tab, backtest_tab = st.tabs([
+    "Daily summary", "Roster overview", "League teams", "Add / Drop", "Streaming", "Matchup", "Trades", "Season strategy", "Emerging players",
     "Player analysis", "Backtest & trends"])
+
+with learning_tab:
+    _daily_summary()
 
 with roster_tab:
     st.subheader("Current roster")
