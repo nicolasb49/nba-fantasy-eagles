@@ -9,13 +9,11 @@ import sqlite3
 import pandas as pd
 
 from dashboard import combine_forecasts, forecast_version, inputs_stale, league_rosters, report_version
+from foundation.config import manager
 from forecast.injury_board import read_injury_archive
 from streaming.espn import NBA_TIME
 
 ROOT = Path(__file__).resolve().parents[1]
-LEAGUE_ID = 1099215579
-TEAM_ID = 5
-SEASON = 2027
 FILES = ("fantasy.sqlite", "fantasy.sqlite-wal", "forecasts/players.csv",
          "forecasts/evaluation.json", "forecasts/injury_watch.csv",
          "recommendations.json", "streaming.json", "matchup.json", "trades.json")
@@ -30,11 +28,11 @@ def load_data(folder):
         except FileNotFoundError:
             fingerprints.append(None)
     now = datetime.now(NBA_TIME)
-    return _load_data(folder, tuple(fingerprints), now.replace(second=0, microsecond=0))
+    return _load_data(folder, manager(), tuple(fingerprints), now.replace(second=0, microsecond=0))
 
 
 @lru_cache(maxsize=3)
-def _load_data(folder, fingerprints, minute):
+def _load_data(folder, selected, fingerprints, minute):
     db_path, forecasts_dir = folder / "fantasy.sqlite", folder / "forecasts"
     watch_path = forecasts_dir / "injury_watch.csv"
     if not db_path.is_file():
@@ -48,7 +46,7 @@ def _load_data(folder, fingerprints, minute):
             FROM league_snapshots
             WHERE league_id=? AND team_id=? AND season=?
             ORDER BY observed_at DESC, id DESC LIMIT 1
-            """, (LEAGUE_ID, TEAM_ID, SEASON)).fetchone()
+            """, selected).fetchone()
         if snapshot is None:
             return {"snapshot": None}
         players = pd.read_sql_query("""
@@ -59,9 +57,9 @@ def _load_data(folder, fingerprints, minute):
         latest_injury = db.execute("""
             SELECT observed_at FROM injury_snapshots
             WHERE season=? ORDER BY observed_at DESC, id DESC LIMIT 1
-            """, (SEASON,)).fetchone()
+        """, (selected.season,)).fetchone()
         schedule_fetched = db.execute("SELECT fetched_at FROM schedule_sync WHERE season=?",
-                                      (SEASON,)).fetchone()
+                                      (selected.season,)).fetchone()
         injuries = read_injury_archive(db, snapshot["season"], datetime.now(NBA_TIME))
     errors = []
     now = datetime.now(NBA_TIME)

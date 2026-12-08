@@ -9,6 +9,7 @@ from pathlib import Path
 import sqlite3
 from zoneinfo import ZoneInfo
 
+from foundation.config import add_manager_args
 from foundation.league import healthy_on_ir, primary_position_caps
 from season_strategy.io import valuations_for_snapshot
 from .absence import rank_absence_watch
@@ -523,9 +524,7 @@ def main():
     parser.add_argument("--forecasts", type=Path, default=Path("data/forecasts"))
     parser.add_argument("--out", type=Path, default=Path("data/recommendations.json"))
     parser.add_argument("--valuations", type=Path, default=Path("data/trades.json"))
-    parser.add_argument("--league-id", type=int, default=1099215579)
-    parser.add_argument("--team-id", type=int, default=5)
-    parser.add_argument("--season", type=int, default=2027)
+    add_manager_args(parser)
     args = parser.parse_args()
     as_of = datetime.now(ZoneInfo("America/New_York")).date().isoformat()
     try:

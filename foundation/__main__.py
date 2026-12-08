@@ -6,6 +6,7 @@ from pathlib import Path
 import sqlite3
 import sys
 
+from foundation.config import add_manager_args
 from . import store
 from .rotation import sync_rotations
 
@@ -14,15 +15,13 @@ def main():
     parser = argparse.ArgumentParser(description="Sync ESPN NBA and fantasy data to SQLite")
     parser.add_argument("source", choices=["all", "games", "injuries", "league", "rotations"], nargs="?", default="all")
     parser.add_argument("--db", type=Path, default=Path("data/fantasy.sqlite"))
-    parser.add_argument("--season", type=int, default=2027, help="NBA season ending year")
     parser.add_argument("--start-season", type=int, help="First game-log season (default: previous season)")
-    parser.add_argument("--league-id", type=int, default=1099215579)
-    parser.add_argument("--team-id", type=int, default=5)
     parser.add_argument("--refresh-history", action="store_true", help="Refetch archived schedules and all final boxes")
     parser.add_argument("--rotation-limit", type=int, default=12, help="Maximum rotation games to check per season")
     parser.add_argument("--rotation-since", type=date.fromisoformat, help="Inclusive UTC game date for rotation backfill")
     parser.add_argument("--rotation-until", type=date.fromisoformat, help="Inclusive UTC game date for rotation backfill")
     parser.add_argument("--retry-rotations", action="store_true", help="Retry previously rejected rotations")
+    add_manager_args(parser)
     args = parser.parse_args()
     start = args.start_season if args.start_season is not None else args.season - 1
     if not 2003 <= start <= args.season <= 9999:

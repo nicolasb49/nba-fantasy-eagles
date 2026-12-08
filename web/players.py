@@ -13,7 +13,6 @@ from forecast.injury_board import injury_index
 from forecast.rotations import NBA, rotation_profile
 from foundation.public import INJURY_URL
 
-from .data import TEAM_ID
 from .ui import card, chart, details, filters, local_time, metrics, note, number, panel, select, source, table
 
 
@@ -54,7 +53,7 @@ def league(data, query):
     if teams.empty:
         return [note("Refresh league rosters to load every fantasy team and its players.", "info")]
     snapshot = data["snapshot"]
-    overview = teams.assign(is_mine=teams.team_id.eq(TEAM_ID))
+    overview = teams.assign(is_mine=teams.team_id.eq(snapshot["team_id"]))
     labels = teams.team_name.str.strip().copy()
     has_abbrev = teams.abbreviation.fillna("").ne("")
     labels.loc[has_abbrev] += " (" + teams.loc[has_abbrev, "abbreviation"] + ")"

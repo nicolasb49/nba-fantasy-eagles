@@ -15,6 +15,7 @@ from sklearn.linear_model import Ridge
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
+from foundation.config import add_manager_args
 from .opportunity import (FRESHNESS, PRESSURE, SEVERITY, SUSTAINABLE, TEMPORARY,
                           WATCH, InjuryHistory, injury_watch, prepare_boxes)
 from .opportunity_backtest import OpportunityModel
@@ -350,18 +351,19 @@ def main():
     parser.add_argument("--model-cache", type=Path, help="Local fitted model file (default: in --out)")
     parser.add_argument("--assess-retraining", action="store_true",
                         help="Compare a challenger against the active model on fresh, mature origins")
+    add_manager_args(parser)
     args=parser.parse_args()
     now=datetime.now(ZoneInfo("America/New_York"))
     today=now.date().toordinal()-datetime(1970,1,1).toordinal()
     with closing(sqlite3.connect(args.db.resolve().as_uri()+"?mode=ro",uri=True)) as db:
         db.execute("BEGIN")
         snap=db.execute("""SELECT id, scoring_json, observed_at FROM league_snapshots
-            WHERE league_id=1099215579 AND team_id=5 AND season=2027
+            WHERE league_id=? AND team_id=? AND season=?
               AND julianday(observed_at) < julianday(?)
-            ORDER BY observed_at DESC, id DESC LIMIT 1""", (now.isoformat(),)).fetchone()
+            ORDER BY observed_at DESC, id DESC LIMIT 1""", (args.league_id, args.team_id, args.season, now.isoformat())).fetchone()
         if not snap:
             parser.error("Sync the private league first")
-        games=pd.read_sql("SELECT * FROM games WHERE listed",db)
+        games=pd.read_sql("SELECT * FROM games WHERE listed AND season<=?",db,params=(args.season,))
         tipoffs = pd.to_datetime(games.tipoff, utc=True)
         games["day"] = tipoffs.dt.tz_convert("America/New_York").dt.date.map(
             lambda d: d.toordinal() - 719163)
@@ -383,23 +385,23 @@ def main():
             """
             opponent_tags = pd.read_sql("""
                 SELECT player_id, player, injury_status FROM fantasy_roster_entries
-                WHERE snapshot_id=? AND team_id<>5
-            """, db, params=(snap[0],))
+                WHERE snapshot_id=? AND team_id<>?
+            """, db, params=(snap[0], args.team_id))
             injury_pool = pd.concat([pool, opponent_tags])
         risky_tags = [tag for tag, probability in SEVERITY.items() if probability < 1]
         placeholders = ",".join("?" for _ in risky_tags)
         recent_designations = {row[0] for row in db.execute(f"""
             SELECT DISTINCT f.player_id FROM ({designation_rows}) f
             JOIN league_snapshots s ON s.id=f.snapshot_id
-            WHERE s.league_id=1099215579 AND s.team_id=5 AND s.season=2027
+            WHERE s.league_id=? AND s.team_id=? AND s.season=?
               AND julianday(s.observed_at) < julianday(?)
               AND julianday(s.observed_at) >= julianday(?)
               AND lower(replace(replace(f.injury_status, '_', ' '), '-', ' ')) IN ({placeholders})
-            """, (snap[2], (now - FRESHNESS).isoformat(), *risky_tags))}
+            """, (args.league_id, args.team_id, args.season, snap[2], (now - FRESHNESS).isoformat(), *risky_tags))}
         opportunity = OpportunityModel(prepare_boxes(players), games, InjuryHistory(db))
         rotation_features = RotationFeatures(db)
         reports, feed_at = opportunity.live_reports(
-            2027, pd.Timestamp(now), injury_pool, snap[2], recent_designations)
+            args.season, pd.Timestamp(now), injury_pool, snap[2], recent_designations)
         badges = dict(zip(injury_pool.player_id, injury_pool.injury_status))
         disputed = {str(pid) for pid, row in reports.items()
                     if row.source == "ESPN injury feed" and status_conflict(row.status, badges.get(pid))}
@@ -435,7 +437,7 @@ def main():
             pass
     outputs = [predict_live(rows, cache["models"][int(h)]) for h, rows in live.groupby("horizon")]
     daily = []
-    contextual = opportunity.adjust_live(pd.concat(outputs), 2027, today, reports, daily)
+    contextual = opportunity.adjust_live(pd.concat(outputs), args.season, today, reports, daily)
     if not contextual.empty:
         contextual = rotation_features.corroborate(rotation_features.add(contextual))
         contextual["confirmed_driver_conflict"] = contextual["confirmed_absence_driver_ids"].map(

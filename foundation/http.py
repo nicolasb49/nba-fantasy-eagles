@@ -8,6 +8,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from .config import local_values
+
 SITE = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba"
 FANTASY = "https://lm-api-reads.fantasy.espn.com/apis/v3/games/fba"
 
@@ -22,12 +24,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def fantasy_cookie(path=Path(".env")):
-    values = {}
-    if path.exists():
-        for line in path.read_text().splitlines():
-            key, _, value = line.partition("=")
-            if key.strip() in {"SWID", "ESPN_S2"}:
-                values[key.strip()] = value.strip().strip("\"'")
+    values = local_values({"SWID", "ESPN_S2"}, path)
     s2, swid = (os.environ.get(k, values.get(k)) for k in ("ESPN_S2", "SWID"))
     if not (s2 or swid):
         return {}

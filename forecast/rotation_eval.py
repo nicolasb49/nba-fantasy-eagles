@@ -9,6 +9,7 @@ import sqlite3
 import numpy as np
 import pandas as pd
 
+from foundation.config import add_manager_args
 from .__main__ import FEATURES as BASE, models, predictions, samples, score, conformal_radius
 from .rotations import EPOCH, FEATURES, NBA, RotationFeatures
 
@@ -63,6 +64,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, default=Path("data/fantasy.sqlite"))
     parser.add_argument("--out", type=Path, default=Path("data/forecasts/rotation-evaluation.json"))
+    add_manager_args(parser)
     args = parser.parse_args()
     now = datetime.now(NBA)
     today = now.date().toordinal() - EPOCH
@@ -70,12 +72,12 @@ def main():
         with db:
             db.execute("BEGIN")
             row = db.execute("""
-                SELECT scoring_json FROM league_snapshots WHERE league_id=1099215579 AND team_id=5
+                SELECT scoring_json FROM league_snapshots WHERE league_id=? AND team_id=? AND season=?
                 ORDER BY observed_at DESC,id DESC LIMIT 1
-            """).fetchone()
+            """, (args.league_id, args.team_id, args.season)).fetchone()
             if not row:
                 parser.error("Sync the ESPN league to obtain scoring rules")
-            games = pd.read_sql("SELECT * FROM games WHERE listed", db)
+            games = pd.read_sql("SELECT * FROM games WHERE listed AND season<=?", db, params=(args.season,))
             games["day"] = pd.to_datetime(games.tipoff, utc=True).dt.tz_convert(NBA).dt.date.map(
                 lambda value: value.toordinal() - EPOCH)
             players = pd.read_sql("SELECT * FROM player_games", db).merge(

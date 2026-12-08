@@ -10,6 +10,7 @@ from pathlib import Path
 import sqlite3
 from tempfile import NamedTemporaryFile
 
+from foundation.config import add_manager_args
 from foundation.http import SourceError, fetch
 from .espn import NBA_TIME, Matchup, acquisition_budget, read_matchup
 from .optimizer import Problem, optimize
@@ -149,9 +150,7 @@ def main():
     parser.add_argument("--forecasts", type=Path, default=Path("data/forecasts"))
     parser.add_argument("--out", type=Path, default=Path("data/streaming.json"))
     parser.add_argument("--valuations", type=Path, default=Path("data/trades.json"))
-    parser.add_argument("--season", type=int, default=2027)
-    parser.add_argument("--league-id", type=int, default=1099215579)
-    parser.add_argument("--team-id", type=int, default=5)
+    add_manager_args(parser)
     args = parser.parse_args()
     try:
         report = generate(args)

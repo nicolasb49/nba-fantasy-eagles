@@ -3,6 +3,7 @@ import argparse
 from pathlib import Path
 import sqlite3
 
+from foundation.config import add_manager_args
 from foundation.http import SourceError
 from streaming.__main__ import generate as streaming_report, load_problem, write_report
 from streaming.preferences import MATCHUP_LIMITS
@@ -50,11 +51,9 @@ def main():
     parser.add_argument("--out", type=Path, default=Path("data/matchup.json"))
     parser.add_argument("--streaming-out", type=Path, help="Also write the points plan from the same observation")
     parser.add_argument("--valuations", type=Path, default=Path("data/trades.json"))
-    parser.add_argument("--season", type=int, default=2027)
-    parser.add_argument("--league-id", type=int, default=1099215579)
-    parser.add_argument("--team-id", type=int, default=5)
     parser.add_argument("--planning-limit", type=int, choices=MATCHUP_LIMITS, help="Override the saved planning limit for this run")
     parser.add_argument("--expected-matchup", type=int, help="Check that ESPN is still in this matchup")
+    add_manager_args(parser)
     args = parser.parse_args()
     try:
         planning = load_problem(args)
