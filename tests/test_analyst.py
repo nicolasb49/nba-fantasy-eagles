@@ -113,7 +113,7 @@ class ProviderTests(unittest.TestCase):
         provider = configuration({"FANTASY_ANALYST_API_KEY": "unused"})
         self.assertFalse(provider.external)
         self.assertEqual((provider.base_url, provider.model, provider.key),
-                         ("http://127.0.0.1:11434", "qwen3:4b-instruct", ""))
+                         ("http://127.0.0.1:11434", "qwen2.5:1.5b", ""))
         for env in (
             {"FANTASY_ANALYST_URL": "http://example.test:11434"},
             {"FANTASY_ANALYST_URL": "http://127.0.0.1:11434?x=1"},

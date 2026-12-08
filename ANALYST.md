@@ -4,7 +4,7 @@ Select **Fantasy Analyst** in the dashboard after the league has been synced. As
 
 ## Local setup
 
-Start [Ollama](https://docs.ollama.com/macos) in local-only mode and pull the default tool-capable [Qwen3 4B model](https://ollama.com/library/qwen3:4b-instruct). Its download is about 2.5 GB.
+Start [Ollama](https://docs.ollama.com/macos) in local-only mode and pull the default tool-capable [Qwen2.5 1.5B model](https://ollama.com/library/qwen2.5:1.5b).
 
 ```sh
 OLLAMA_NO_CLOUD=1 ollama serve
@@ -13,7 +13,7 @@ OLLAMA_NO_CLOUD=1 ollama serve
 In another terminal, with the app's Python environment active:
 
 ```sh
-ollama pull qwen3:4b-instruct
+ollama pull qwen2.5:1.5b
 python app.py
 ```
 

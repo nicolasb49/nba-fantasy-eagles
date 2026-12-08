@@ -79,7 +79,7 @@ def configuration(env=None):
     if kind not in {"ollama", "external"}:
         raise ProviderError("Set FANTASY_ANALYST_PROVIDER to ollama or external.")
     external = kind == "external"
-    model = env.get("FANTASY_ANALYST_MODEL", "" if external else "qwen3:4b-instruct").strip()
+    model = env.get("FANTASY_ANALYST_MODEL", "" if external else "qwen2.5:1.5b").strip()
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_./:+-]{0,149}", model):
         raise ProviderError("Set FANTASY_ANALYST_MODEL to a tool-capable model name.")
     base = env.get("FANTASY_ANALYST_URL", "https://api.openai.com/v1" if external
