@@ -17,6 +17,7 @@ from learning.alerts import record_alerts, signals
 from learning.digest import DEFAULT_ZONE, daily_summary, markdown
 from learning.history import archive, connect, reconcile
 from learning.metrics import drift, evaluate
+from streaming.preferences import matchup_limit
 
 
 class LearningHistoryTests(unittest.TestCase):
@@ -217,6 +218,56 @@ class LearningModelTests(unittest.TestCase):
 
 
 class IntegratedRefreshTests(unittest.TestCase):
+    def test_saves_budget_only_for_the_matchup_used_in_both_published_plans(self):
+        with TemporaryDirectory() as work:
+            folder = Path(work)
+            db_path = folder / "fantasy.sqlite"
+            db = store.connect(db_path)
+            with db:
+                db.execute("""
+                    INSERT INTO league_snapshots VALUES (1,'2026-11-01T13:00:00+00:00',1,2027,5,1,'{}','{}')
+                """)
+            db.close()
+            issued = datetime.now(timezone.utc).isoformat()
+            identity = {"forecast_at": issued, "league_snapshot_id": 1}
+            matchup = {"matchup": 8, "acquisitions": {"matchup_limit": 2, "budget_for_new_moves": 1},
+                       "strategy": "hold", "plans": {"hold": {
+                           "days": [], "incremental_points": 0, "matchup": {"win_gain_pp": 0}}}}
+            wrong_budget = True
+
+            def produce(module, *flags):
+                if module == "foundation":
+                    return
+                path = Path(flags[flags.index("--out") + 1])
+                if module == "forecast":
+                    path.mkdir()
+                elif module == "recommendations":
+                    path.write_text(json.dumps({**identity, "league": {"league_id": 1, "team_id": 5, "season": 2027}}))
+                elif module == "matchup":
+                    self.assertEqual(flags[-4:], ("--planning-limit", 2, "--expected-matchup", 8))
+                    stream = {**identity, **matchup}
+                    if wrong_budget:
+                        stream["acquisitions"] = {"matchup_limit": 3}
+                    Path(flags[flags.index("--streaming-out") + 1]).write_text(json.dumps(stream))
+                    path.write_text(json.dumps({**identity, "generated_at": issued, "current": matchup}))
+                else:
+                    path.write_text(json.dumps(identity))
+
+            args = SimpleNamespace(data_dir=folder, skip_sync=False, assess_retraining=False, reports=False,
+                                   planning_limit=2, expected_matchup=8)
+            with (patch("learning.__main__.run_step", side_effect=produce),
+                  patch("learning.__main__.archive"),
+                  patch("learning.__main__.markdown", return_value="digest")):
+                with self.assertRaisesRegex(ValueError, "verify both plans"):
+                    refresh(args)
+                self.assertEqual(matchup_limit(db_path, 1, 2027, 5, 8), 3)
+                self.assertFalse((folder / "streaming.json").exists())
+                wrong_budget = False
+                self.assertEqual(refresh(args), [])
+            self.assertEqual(matchup_limit(db_path, 1, 2027, 5, 8), 2)
+            self.assertEqual(matchup_limit(db_path, 1, 2027, 5, 9), 3)
+            self.assertEqual(matchup_limit(db_path, 1, 2027, 4, 8), 3)
+
     def test_stages_both_plans_together_and_keeps_mismatched_artifacts_out(self):
         with TemporaryDirectory() as work:
             folder = Path(work)

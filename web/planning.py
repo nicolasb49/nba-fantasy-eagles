@@ -87,10 +87,10 @@ def streaming(data, query, decision):
     blocks = []
     if _aged(data["streaming_stale"], report) or _expired(plan):
         blocks.append(note("The scoring day, roster, forecast or deadline has changed. Refresh before using this plan.", "warning"))
-    limit, left = budget["matchup_limit"], budget["remaining"]
+    left = budget["budget_for_new_moves"]
     blocks.extend([
-        metrics(card("Matchup add limit", "Unlimited" if limit is None else limit),
-                card("Adds used", budget["used"]), card("Adds remaining", "Unlimited" if left is None else left)),
+        metrics(card("ESPN adds used", budget["used"]), card("Pending adds", budget["pending"]),
+                card("Available for new moves", "Unlimited" if left is None else left)),
         note(f"Matchup {report['matchup']} · Updated {local_time(report['generated_at'])}"),
     ])
     if budget["pending"]:

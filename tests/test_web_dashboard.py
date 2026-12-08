@@ -58,3 +58,17 @@ class DashboardWebTests(unittest.TestCase):
             self.assertNotIn(b"&lt;Team&gt;", self.app.test_client().get("/analyst").data)
             self.client.post("/analyst", data={**form, "action": "clear"})
             self.assertNotIn(b"&lt;Team&gt;", self.client.get("/analyst").data)
+
+    def test_weekly_limit_form_checks_scope_and_range_before_starting_refresh(self):
+        self.client.get("/")
+        data = {"matchup": {"current": {"matchup": 8}}}
+        form = {"csrf": self.token(), "matchup": "8", "limit": "2", "page": "streaming"}
+        with (patch("app.load_data", return_value=data),
+              patch("web.services.Refreshes.start", return_value="budget-job") as refresh):
+            self.assertEqual(self.client.post("/planning-budget", data={**form, "limit": "5"}).status_code, 400)
+            self.assertEqual(self.client.post("/planning-budget", data={**form, "matchup": "7"}).status_code, 303)
+            refresh.assert_not_called()
+            for limit in (2, 3, 4):
+                response = self.client.post("/planning-budget", data={**form, "limit": str(limit)})
+                self.assertEqual(response.location, "/streaming?refresh=budget-job")
+                refresh.assert_called_with(False, budget=(8, limit))

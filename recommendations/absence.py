@@ -73,7 +73,7 @@ def watch_actions(report, decision, injury_index, *, stale):
             if canonical[prospect["player_id"]].get("drop"):
                 reason += f" Paired drop {canonical[prospect['player_id']]['drop']}."
         elif decision is not None and decision["acquisitions"] == 0:
-            action, reason = "Hold", "The live matchup has no remaining acquisitions."
+            action, reason = "Hold", "The planning budget leaves no remaining acquisitions."
         else:
             action, reason = "Watch", "Track the role and recheck the preferred plan before adding."
         rows.append({**prospect, "action": action, "reason": reason, "sources": drivers,

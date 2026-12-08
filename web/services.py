@@ -21,23 +21,26 @@ class Refreshes:
         self.lock = Lock()
         self.status = {}
 
-    def start(self, local_only):
+    def start(self, local_only, budget=None):
         with self.lock:
             if self.status.get("state") == "running":
-                return self.status["id"]
+                return self.status["id"] if budget is None else None
             job_id = secrets.token_hex(8)
             self.status = {"id": job_id, "state": "running"}
-            Thread(target=self._run, args=(job_id, local_only), daemon=True).start()
+            Thread(target=self._run, args=(job_id, local_only, budget), daemon=True).start()
             return job_id
 
     def snapshot(self):
         with self.lock:
             return dict(self.status)
 
-    def _run(self, job_id, local_only):
+    def _run(self, job_id, local_only, budget):
         command = [sys.executable, "-m", "learning", "--data-dir", str(self.folder)]
         if local_only:
             command.append("--skip-sync")
+        if budget is not None:
+            matchup, total = budget
+            command.extend(("--expected-matchup", str(matchup), "--planning-limit", str(total)))
         error = ""
         try:
             result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=3600, check=False)

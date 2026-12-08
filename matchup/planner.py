@@ -5,7 +5,7 @@ from datetime import datetime, time, timedelta
 import numpy as np
 
 from foundation.http import SourceError
-from streaming.espn import NBA_TIME, acquisition_budget
+from streaming.espn import NBA_TIME
 from streaming.optimizer import Day, Player, Problem, WinTarget, optimize
 from streaming.planner import matchup_days, projected_games, public_plan
 from .espn import (ScoringWindow, banked_points, opponent_in, recent_results,
@@ -196,16 +196,16 @@ def current_preview(planning, team_id, profiles, fractions):
     locked = [(day.date, pid) for day in problem.days for pid in day.frozen
               if (day.date, pid) in hold_keys]
     locks_total = lineup_total(draws, locked, size)
-    cap = acquisition_budget(current)
+    usable = streaming["acquisitions"]["budget_for_new_moves"]
     plans = {key: dict(plan) for key, plan in streaming["plans"].items() if plan}
-    solver_status = "no signing capacity" if cap.usable == 0 else "no remaining move window"
-    if cap.usable != 0 and any(day.can_move for day in problem.days):
+    solver_status = "no signing capacity" if usable == 0 else "no remaining move window"
+    if usable != 0 and any(day.can_move for day in problem.days):
         target = WinTarget(
             opp_total[:SEARCH] - own_fixed[:SEARCH] - locks_total[:SEARCH] +
             (0. if tiebreak == 1 else quantum),
             {key: values[:SEARCH] for key, values in draws.items()},
         )
-        winner = optimize(problem, cap.usable, seconds=10, win_target=target)
+        winner = optimize(problem, usable, seconds=10, win_target=target)
         if winner is not None:
             plans["win_probability"] = public_plan("Optimize matchup wins", winner, hold)
             solver_status = "optimal on search scenarios" if winner["optimal"] else "feasible at time limit"

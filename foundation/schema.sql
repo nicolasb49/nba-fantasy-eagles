@@ -1,5 +1,10 @@
 PRAGMA foreign_keys = ON;
 PRAGMA journal_mode = WAL;
+CREATE TABLE IF NOT EXISTS matchup_planning_limits (
+    league_id INTEGER NOT NULL, season INTEGER NOT NULL, team_id INTEGER NOT NULL,
+    matchup INTEGER NOT NULL CHECK(matchup > 0), total INTEGER NOT NULL CHECK(total IN (2, 3, 4)),
+    PRIMARY KEY (league_id, season, team_id, matchup)
+);
 CREATE TABLE IF NOT EXISTS schedule_sync (
     season INTEGER PRIMARY KEY, fetched_at TEXT NOT NULL, games INTEGER NOT NULL
 );

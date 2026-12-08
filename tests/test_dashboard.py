@@ -33,7 +33,7 @@ class DashboardDataTests(unittest.TestCase):
         self.assertIsNone(current_roster_decision(data, now))
         current["strategy"] = "hold"
         current["acquisitions"]["budget_for_new_moves"] = 0
-        self.assertIn("ESPN has no acquisitions", decision_lines(current_roster_decision(data, now))[0])
+        self.assertIn("leaves no acquisitions", decision_lines(current_roster_decision(data, now))[0])
         self.assertIsNone(current_roster_decision({**data, "forecast_at": now}, now))
         self.assertIsNone(current_roster_decision({**data, "snapshot": {"id": 8}}, now))
 

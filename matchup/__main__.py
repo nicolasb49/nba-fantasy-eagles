@@ -5,6 +5,7 @@ import sqlite3
 
 from foundation.http import SourceError
 from streaming.__main__ import generate as streaming_report, load_problem, write_report
+from streaming.preferences import MATCHUP_LIMITS
 from .espn import next_window, remaining_game_fractions
 from .planner import current_preview, upcoming_preview
 from .simulation import historical_profiles, scoreboard_replay
@@ -52,6 +53,8 @@ def main():
     parser.add_argument("--season", type=int, default=2027)
     parser.add_argument("--league-id", type=int, default=1099215579)
     parser.add_argument("--team-id", type=int, default=5)
+    parser.add_argument("--planning-limit", type=int, choices=MATCHUP_LIMITS, help="Override the saved planning limit for this run")
+    parser.add_argument("--expected-matchup", type=int, help="Check that ESPN is still in this matchup")
     args = parser.parse_args()
     try:
         planning = load_problem(args)

@@ -14,6 +14,7 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from foundation import store
 from recommendations.decision import decision_expired, matchup_decision
+from streaming.preferences import MATCHUP_LIMITS, save_matchup_limit
 from . import LABEL
 from .digest import DEFAULT_ZONE, daily_summary, markdown
 from .history import NBA, archive, connect, reconcile
@@ -47,6 +48,9 @@ def run_step(module, *args):
 
 def refresh(args):
     folder = args.data_dir
+    requested_limit = getattr(args, "planning_limit", None)
+    budget_args = (["--planning-limit", requested_limit, "--expected-matchup", args.expected_matchup]
+                   if requested_limit is not None else [])
     db_path = folder / "fantasy.sqlite"
     db_arg = ["--db", db_path]
     if not args.skip_sync:
@@ -82,8 +86,11 @@ def refresh(args):
             if not args.skip_sync or args.reports:
                 try:
                     run_step("matchup", *report_args, "--valuations", valuations,
-                             "--streaming-out", stage / "streaming.json", "--out", stage / "matchup.json")
+                             "--streaming-out", stage / "streaming.json", "--out", stage / "matchup.json",
+                             *budget_args)
                 except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+                    if requested_limit is not None:
+                        raise
                     errors.append(str(exc))
 
             latest = db.execute("""
@@ -95,6 +102,7 @@ def refresh(args):
                 raise ValueError("The roster snapshot changed during the refresh. Run the refresh again.")
             version = (report["forecast_at"], report["league_snapshot_id"])
             artifacts = [recommendations]
+            verified_plans = set()
             report["roster_decision"] = None
             for name in ("trades.json", "streaming.json", "matchup.json"):
                 artifact = stage / name
@@ -104,6 +112,11 @@ def refresh(args):
                     contents = json.loads(artifact.read_text())
                     if (contents["forecast_at"], contents["league_snapshot_id"]) != version:
                         raise ValueError("report belongs to a different forecast or league snapshot")
+                    if requested_limit is not None and name in ("streaming.json", "matchup.json"):
+                        plan = contents.get("current", contents)
+                        if (plan["matchup"] != args.expected_matchup
+                                or plan["acquisitions"]["matchup_limit"] != requested_limit):
+                            raise ValueError("report does not match the selected matchup budget")
                     if name == "matchup.json":
                         decision = matchup_decision(contents)
                         if not decision_expired(decision, datetime.now(NBA)):
@@ -112,6 +125,14 @@ def refresh(args):
                     errors.append(f"{name} was held back: {exc}")
                     continue
                 artifacts.append(artifact)
+                if requested_limit is not None and name in ("streaming.json", "matchup.json"):
+                    verified_plans.add(name)
+            if requested_limit is not None:
+                if verified_plans != {"streaming.json", "matchup.json"}:
+                    raise ValueError("Could not verify both plans with the selected matchup budget")
+                league = report["league"]
+                save_matchup_limit(db, league["league_id"], league["season"], league["team_id"],
+                                   args.expected_matchup, requested_limit)
             atomic_text(recommendations, json.dumps(report, indent=2) + "\n")
             archive(db, forecasts, report)
             published.mkdir(exist_ok=True)
@@ -148,7 +169,12 @@ def main():
                         help="Request a challenger assessment when fresh outcomes support it")
     parser.add_argument("--reports", action="store_true",
                         help="Generate the live planning reports even with --skip-sync")
+    parser.add_argument("--planning-limit", type=int, choices=MATCHUP_LIMITS, help="Set the total adds for this matchup")
+    parser.add_argument("--expected-matchup", type=int, help="Current ESPN matchup for the planning limit")
     args = parser.parse_args()
+    if ((args.planning_limit is None) != (args.expected_matchup is None)
+            or args.expected_matchup is not None and (args.expected_matchup < 1 or args.skip_sync or args.action != "refresh")):
+        parser.error("A planning limit and a positive matchup number require a full refresh")
     args.data_dir = args.data_dir.expanduser().resolve()
     if args.action == "launch-agent":
         sys.stdout.buffer.write(launch_agent(args.data_dir))
@@ -157,7 +183,7 @@ def main():
     args.data_dir.mkdir(parents=True, exist_ok=True)
     with (args.data_dir / "learning.lock").open("a") as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(lock, fcntl.LOCK_EX | (fcntl.LOCK_NB if args.planning_limit is None else 0))
         except BlockingIOError:
             print("A learning refresh is already running.", file=sys.stderr)
             return 1

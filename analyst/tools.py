@@ -21,7 +21,7 @@ from foundation.http import SourceError, fetch
 from recommendations.decision import decision_lines
 from recommendations.absence import watch_actions
 from streaming.__main__ import load_problem
-from streaming.espn import NBA_TIME, acquisition_budget
+from streaming.espn import NBA_TIME
 from streaming.optimizer import optimize
 from streaming.planner import public_plan
 from trades.analyzer import Analyzer, TradeError
@@ -665,10 +665,10 @@ class Evidence:
                             "Refresh Streaming and try the scenario again.") from None
         if self.stale_forecast(planning.forecast_at, planning.snapshot["id"]):
             raise ToolError("The roster or forecast changed. Refresh the dashboard and try the scenario again.")
-        return planning.matchup, planning.problem, planning.forecast_at, planning.now
+        return planning.problem, planning.forecast_at, planning.now, planning.budget
 
     def streaming(self, max_adds=None, timing="optional", keep=(), exclude=(), target=None, waivers=False):
-        matchup, problem, stamp, now = self.streaming_inputs
+        problem, stamp, now, budget = self.streaming_inputs
         owned = {player.id: player.name for player in problem.players if player.initial}
         available = {pid: row["player"] for pid, row in self.pool.items() if row["status"] in ("FREEAGENT", "WAIVERS")}
         protected = {resolve(name, owned, "player on your roster") for name in keep}
@@ -683,7 +683,7 @@ class Evidence:
             replace(player, protected=True) if player.id in protected else player
             for player in problem.players if player.id not in excluded
         ))
-        usable = acquisition_budget(matchup).usable
+        usable = budget.usable
         cap = usable
         if max_adds is not None:
             cap = min(max_adds, usable) if usable is not None else max_adds
@@ -707,5 +707,5 @@ class Evidence:
             lines.append(f"Exclude: {', '.join(available[pid] for pid in sorted(excluded))}.")
         lines.extend(plan_moves(plan) or ["The optimized scenario holds the roster."])
         lines.extend(plan["risks"][:4])
-        return [Finding(plan["label"], tuple(lines), "Streaming optimizer / current ESPN limits", now.isoformat(),
+        return [Finding(plan["label"], tuple(lines), "Streaming optimizer / current planning budget", now.isoformat(),
                         "This scenario uses expected eligible starter points and the optimizer's shortlisted pool.")]

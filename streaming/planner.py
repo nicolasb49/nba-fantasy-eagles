@@ -231,8 +231,8 @@ def public_plan(label, result, baseline):
             "optimal": result["optimal"], "risks": list(dict.fromkeys(risks)), "days": daily}
 
 
-def build_report(matchup, problem, eligible_count, *, hold=None):
-    cap = acquisition_budget(matchup)
+def build_report(matchup, problem, eligible_count, *, hold=None, budget=None):
+    cap = budget if budget is not None else acquisition_budget(matchup)
     if hold is None:
         hold = optimize(problem, 0)
     if hold is None:
@@ -266,7 +266,7 @@ def build_report(matchup, problem, eligible_count, *, hold=None):
         if best_found is None:
             decision = "Hold the roster. The optimizer did not return a feasible alternative."
         elif cap.usable == 0:
-            decision = "Hold the roster. ESPN has no acquisitions available for new moves."
+            decision = "Hold the roster. The planning budget leaves no acquisitions for new moves."
         elif requires_ir_clearance(matchup.roster):
             decision = "Hold the roster. ESPN requires an eligible player in each occupied IR slot before adding."
         elif not can_move:
@@ -284,7 +284,7 @@ def build_report(matchup, problem, eligible_count, *, hold=None):
         "matchup": matchup.number,
         "scoring_period": matchup.current_day,
         "matchup_days": matchup.last_day - matchup.first_day + 1,
-        "acquisitions": {"matchup_limit": cap.matchup_limit, "used": matchup.used,
+        "acquisitions": {"matchup_limit": cap.matchup_limit, "espn_settings_limit": cap.settings_limit, "used": matchup.used,
                          "pending": matchup.pending_adds, "remaining": cap.remaining,
                          "budget_for_new_moves": cap.usable},
         "protected_players": [p.name for p in problem.players if p.initial and p.protected],

@@ -94,6 +94,16 @@ class EspnTests(unittest.TestCase):
         long = acquisition_budget(matchup(first_day=35, settings=settings))
         self.assertEqual((long.matchup_limit, long.remaining), (6, 1))
 
+    def test_planning_limit_is_a_total_and_preserves_pending_and_season_caps(self):
+        state = matchup(used=1, pending_adds=1)
+        for limit in (2, 3, 4):
+            budget = acquisition_budget(state, limit)
+            self.assertEqual((budget.matchup_limit, budget.settings_limit), (limit, 3))
+            self.assertEqual((budget.remaining, budget.usable), (limit - 1, limit - 2))
+        capped = replace(state, settings={"acquisitionSettings": {
+            **state.settings["acquisitionSettings"], "acquisitionLimit": 20}})
+        self.assertEqual(acquisition_budget(capped, 4).usable, 0)
+
     def test_day_locks_keep_played_starter_and_stop_roster_moves(self):
         earlier = NOW - timedelta(hours=1)
         roster = {1: {"lineupSlotId": 0, "playerPoolEntry": {"player": {"proTeamId": 2}}},

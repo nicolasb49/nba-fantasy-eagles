@@ -133,9 +133,10 @@ class AcquisitionBudget:
     matchup_limit: int | None
     remaining: int | None
     usable: int | None
+    settings_limit: int | None
 
 
-def acquisition_budget(matchup):
+def acquisition_budget(matchup, planning_limit=None):
     settings = matchup.settings["acquisitionSettings"]
     raw_matchup = settings["matchupAcquisitionLimit"]
     raw_season = settings["acquisitionLimit"]
@@ -150,6 +151,9 @@ def acquisition_budget(matchup):
         limit = int(raw_matchup)
     else:
         raise SourceError("ESPN returned a fractional fixed matchup limit")
+    settings_limit = limit
+    if planning_limit is not None:
+        limit = planning_limit
     applicable = []
     if limit is not None:
         applicable.append(limit - matchup.used)
@@ -157,4 +161,4 @@ def acquisition_budget(matchup):
         applicable.append(int(raw_season) - matchup.season_used)
     remaining = max(0, min(applicable)) if applicable else None
     usable = max(0, remaining - matchup.pending_adds) if remaining is not None else None
-    return AcquisitionBudget(limit, remaining, usable)
+    return AcquisitionBudget(limit, remaining, usable, settings_limit)

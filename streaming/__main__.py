@@ -11,9 +11,10 @@ import sqlite3
 from tempfile import NamedTemporaryFile
 
 from foundation.http import SourceError, fetch
-from .espn import NBA_TIME, Matchup, read_matchup
+from .espn import NBA_TIME, Matchup, acquisition_budget, read_matchup
 from .optimizer import Problem, optimize
 from .planner import as_datetime, build_problem, build_report
+from .preferences import DEFAULT_MATCHUP_LIMIT, matchup_limit
 from season_strategy.io import matching_valuations
 
 
@@ -69,6 +70,7 @@ class PlanningContext:
     games: list
     problem: Problem
     eligible: int
+    planning_limit: int = DEFAULT_MATCHUP_LIMIT
 
     @cached_property
     def hold(self):
@@ -79,7 +81,11 @@ class PlanningContext:
 
     @cached_property
     def points_plan(self):
-        return build_report(self.matchup, self.problem, self.eligible, hold=self.hold)
+        return build_report(self.matchup, self.problem, self.eligible, hold=self.hold, budget=self.budget)
+
+    @cached_property
+    def budget(self):
+        return acquisition_budget(self.matchup, self.planning_limit)
 
 
 def load_problem(args, *, get=fetch):
@@ -88,6 +94,12 @@ def load_problem(args, *, get=fetch):
     now = datetime.now(NBA_TIME)
     if now.date() != requested_at.date():
         raise ValueError("The scoring day changed while reading ESPN. Refresh the planner inputs")
+    expected = getattr(args, "expected_matchup", None)
+    if expected is not None and expected != matchup.number:
+        raise SourceError(f"ESPN moved to matchup {matchup.number}. Refresh and set the budget for that matchup.")
+    limit = getattr(args, "planning_limit", None)
+    if limit is None:
+        limit = matchup_limit(args.db, args.league_id, args.season, args.team_id, matchup.number)
     snapshot, pool, forecasts, events, games, forecast_at = read_inputs(args, now.date())
     if snapshot["period"] != matchup.current_day:
         raise ValueError("ESPN's scoring period changed. Refresh the league snapshot and forecasts")
@@ -97,7 +109,7 @@ def load_problem(args, *, get=fetch):
     valuations = matching_valuations(getattr(args, "valuations", None), snapshot["id"], forecast_at, args.team_id)
     protected = {row["player_id"] for row in valuations["season_strategy"]["holds"]} if valuations else set()
     problem, eligible = build_problem(matchup, pool, forecasts, events, games, now, protected_ids=protected)
-    return PlanningContext(matchup, snapshot, forecast_at, now, pool, events, games, problem, eligible)
+    return PlanningContext(matchup, snapshot, forecast_at, now, pool, events, games, problem, eligible, limit)
 
 
 def generate(args, planning=None):

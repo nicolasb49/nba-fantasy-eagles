@@ -17,6 +17,7 @@ from analyst.provider import ProviderError
 from dashboard import current_roster_decision
 from recommendations.decision import decision_lines
 from streaming.espn import NBA_TIME
+from streaming.preferences import DEFAULT_MATCHUP_LIMIT, MATCHUP_LIMITS
 from web import injuries, planning, players, rotations
 from web.data import ROOT, load_data
 from web.evaluation import backtest, overview, read_status
@@ -161,12 +162,18 @@ def create_app(folder=None, *, secret_key=None):
 
         job = refreshes.snapshot()
         watching = bool(job and job["id"] == request.args.get("refresh"))
+        match = data["matchup"].get("current") if data and slug in ("streaming", "matchup") else None
+        budget = match["acquisitions"] if match else None
+        selected = budget["matchup_limit"] if budget else None
+        if selected not in MATCHUP_LIMITS:
+            selected = DEFAULT_MATCHUP_LIMIT
         return render_template("dashboard.html", nav=NAVIGATION, slug=slug, title=TITLES[slug],
                                date=now.astimezone(BERLIN).strftime("%A, %d %B %Y"),
                                csrf=csrf_token(), data=data, blocks=blocks, summary=dashboard, matchup=matchup,
                                show_decision=bool(data and slug in DECISION_PAGES),
                                decision=decision, decision_lines=decision_lines(decision), chat=chat,
-                               job=job if watching else {}, status=status)
+                               job=job if watching else {}, status=status, budget=budget, budget_match=match,
+                               selected_limit=selected, limits=MATCHUP_LIMITS, budget_busy=job.get("state") == "running")
 
     @app.post("/refresh")
     def refresh():
@@ -177,6 +184,25 @@ def create_app(folder=None, *, secret_key=None):
         slug = request.form.get("page")
         job = refreshes.start(mode == "local")
         return redirect(url_for("page", slug=slug if slug in TITLES else "daily", refresh=job), code=303)
+
+    @app.post("/planning-budget")
+    def planning_budget():
+        verify_form()
+        limit = request.form.get("limit", type=int)
+        expected = request.form.get("matchup", type=int)
+        slug = request.form.get("page")
+        if limit not in MATCHUP_LIMITS or not expected or expected < 1 or slug not in ("streaming", "matchup"):
+            abort(400)
+        data = load_data(folder)
+        current = (data or {}).get("matchup", {}).get("current", {})
+        if current.get("matchup") != expected:
+            flash("Refresh all analysis to verify the current ESPN matchup before setting its limit.", "warning")
+            return redirect(url_for("page", slug=slug, _anchor="matchup-budget"), code=303)
+        job = refreshes.start(False, budget=(expected, limit))
+        if job is None:
+            flash("An analysis is already running. Apply the limit after it finishes.", "warning")
+            return redirect(url_for("page", slug=slug, _anchor="matchup-budget"), code=303)
+        return redirect(url_for("page", slug=slug, refresh=job), code=303)
 
     @app.post("/analyst")
     def analyst():

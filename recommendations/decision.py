@@ -43,7 +43,7 @@ def decision_lines(decision):
     move = decision["move"]
     if not move:
         if decision["acquisitions"] == 0:
-            return ("Hold the roster. ESPN has no acquisitions available for new moves.",)
+            return ("Hold the roster. The planning budget leaves no acquisitions for new moves.",)
         return ("Hold the roster. The preferred matchup plan uses no acquisitions.",)
     today = datetime.fromisoformat(decision["generated_at"]).astimezone(NBA_TIME).date().isoformat()
     actions = [action_text(action) for action in move["actions"]]

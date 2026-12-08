@@ -88,6 +88,31 @@
             <details class="disclosure"><summary>Report issues {{ ui.icon('chevron', 18) }}</summary>
                 <ul>{% for issue in data.report_errors %}<li>{{ issue }}</li>{% endfor %}</ul></details>
             {% endif %}
+            {% if budget %}
+            <section class="panel budget-panel" id="matchup-budget">
+                <div class="pane-heading">
+                    <h2>Weekly acquisition budget</h2>
+                    <span class="label">Matchup {{ budget_match.matchup }}</span>
+                </div>
+                <form class="budget-form" method="post" action="{{ url_for('planning_budget') }}">
+                    <input type="hidden" name="csrf" value="{{ csrf }}">
+                    <input type="hidden" name="matchup" value="{{ budget_match.matchup }}">
+                    <input type="hidden" name="page" value="{{ slug }}">
+                    <fieldset class="budget-choice">
+                        <legend>Total adds</legend>
+                        {% for total in limits %}
+                        <label><input class="sr-only" type="radio" name="limit" value="{{ total }}"{% if total == selected_limit %} checked{% endif %}><span>{{ total }}</span></label>
+                        {% endfor %}
+                    </fieldset>
+                    <button class="button button-primary" type="submit"{% if budget_busy %} disabled{% endif %}>{{ ui.icon('refresh', 16) }} Recalculate week</button>
+                </form>
+                <p class="note">Current plan · {{ budget.matchup_limit if budget.matchup_limit is not none else 'Unlimited' }} total · {{ budget.used }} used · {{ budget.pending }} pending · {{ budget.budget_for_new_moves if budget.budget_for_new_moves is not none else 'Unlimited' }} available to plan.</p>
+                <p class="note">Use the total shown in ESPN. The planning limit applies to this matchup. The next matchup starts at 3.</p>
+                {% if 'espn_settings_limit' in budget and budget.espn_settings_limit != budget.matchup_limit %}
+                <p class="note">ESPN league settings imply {{ budget.espn_settings_limit if budget.espn_settings_limit is not none else 'unlimited adds' }}. Confirm move eligibility in ESPN.</p>
+                {% endif %}
+            </section>
+            {% endif %}
             {% if show_decision and slug == 'daily' %}
             <div class="headline-grid">
                 {{ ui.move(decision, decision_lines, true) }}
@@ -103,10 +128,13 @@
                         <div class="scoreboard">
                             <div><span>ESPN score</span><strong>{{ '%g'|format(matchup.own) }}<i>:</i>{{ '%g'|format(matchup.rival) }}</strong></div>
                             <div><span>Projected final</span><b>{{ '%.0f'|format(matchup.projected_own) }}–{{ '%.0f'|format(matchup.projected_rival) }}</b></div>
-                            <div><span>Adds left</span><b>{{ matchup.remaining if matchup.remaining is not none else 'Unlimited' }}</b></div>
+                            <div><span>Plan adds left</span><b>{{ matchup.remaining if matchup.remaining is not none else 'Unlimited' }}</b></div>
                         </div>
                     </div>
-                    <a class="text-link" href="{{ url_for('page', slug='matchup') }}">View matchup {{ ui.icon('arrow', 16) }}</a>
+                    <div class="pane-heading">
+                        <a class="text-link" href="{{ url_for('page', slug='matchup') }}">View matchup {{ ui.icon('arrow', 16) }}</a>
+                        <a class="text-link" href="{{ url_for('page', slug='matchup', _anchor='matchup-budget') }}">Edit add budget</a>
+                    </div>
                     {% else %}
                     <h2>Matchup</h2><p class="note">Refresh all analysis to load the ESPN score and matchup projections.</p>
                     {% endif %}

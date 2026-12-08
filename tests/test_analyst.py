@@ -11,7 +11,7 @@ import pandas as pd
 from analyst.chat import Finding, Tool, ToolError, Turn, answer
 from analyst.provider import ProviderError, configuration
 from analyst.tools import Evidence, resolve
-from streaming.espn import NBA_TIME, Matchup
+from streaming.espn import NBA_TIME, Matchup, acquisition_budget
 from streaming.optimizer import Day, Player, Problem
 from test_trades import asset, setup
 
@@ -202,9 +202,9 @@ class EvidenceTests(unittest.TestCase):
                       False, True, NOW, {day.date: 30}, {})
         problem = Problem((roster, fa, best), (day,), {0: 1}, 1, {})
         matchup = Matchup(7, 46, 42, 48, 46, {"acquisitionSettings": {
-            "matchupAcquisitionLimit": 2, "matchupLimitPerScoringPeriod": False,
+            "matchupAcquisitionLimit": 3, "matchupLimitPerScoringPeriod": False,
             "acquisitionLimit": -1}}, {}, 1, 1, 0, frozenset(), False)
-        with patch.object(Evidence, "streaming_inputs", (matchup, problem, ISSUED, NOW)):
+        with patch.object(Evidence, "streaming_inputs", (problem, ISSUED, NOW, acquisition_budget(matchup, 2))):
             targeted = evidence.streaming(max_adds=10, target="Player 2")[0]
             self.assertIn("26.0 projected", targeted.lines[0])
             self.assertIn("Budget applied: 1", targeted.lines[1])
