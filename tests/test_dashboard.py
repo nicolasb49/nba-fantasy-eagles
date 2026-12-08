@@ -7,12 +7,36 @@ from pathlib import Path
 
 import pandas as pd
 
-from dashboard import (combine_forecasts, forecast_version, inputs_stale, league_rosters,
-                       player_history, position_labels)
+from dashboard import (combine_forecasts, current_roster_decision, forecast_version, inputs_stale,
+                       league_rosters, player_history, position_labels)
 from foundation import store
+from recommendations.decision import decision_lines
 
 
 class DashboardDataTests(unittest.TestCase):
+    def test_next_move_uses_preferred_matchup_plan_and_live_deadline(self):
+        issued = "2026-12-04T10:00:00-05:00"
+        now = datetime.fromisoformat("2026-12-04T10:45:00-05:00")
+        day = {"date": "2026-12-05", "before": "2026-12-05T13:00:00-05:00", "moves_open": True,
+               "actions": [{"action": "Add free agent", "player": "Add", "drop": "Drop"}]}
+        hold = {"days": [], "incremental_points": 0, "matchup": {"win_gain_pp": 0}}
+        wait = {"days": [day], "incremental_points": 10, "matchup": {"win_gain_pp": 3}}
+        current = {"strategy": "wait", "plans": {"optimizer": hold, "hold": hold, "wait": wait},
+                   "acquisitions": {"budget_for_new_moves": 1}}
+        data = {"snapshot": {"id": 7}, "forecast_at": datetime.fromisoformat(issued),
+                "matchup": {"forecast_at": issued, "league_snapshot_id": 7, "generated_at": issued, "current": current}}
+        decision = current_roster_decision(data, now)
+        self.assertEqual(decision["strategy"], "wait")
+        self.assertIn("Wait until the 2026-12-05 NBA scoring day.", decision_lines(decision))
+        self.assertIn("Add free agent Add / drop Drop", decision_lines(decision))
+        day["before"] = now.isoformat()
+        self.assertIsNone(current_roster_decision(data, now))
+        current["strategy"] = "hold"
+        current["acquisitions"]["budget_for_new_moves"] = 0
+        self.assertIn("ESPN has no acquisitions", decision_lines(current_roster_decision(data, now))[0])
+        self.assertIsNone(current_roster_decision({**data, "forecast_at": now}, now))
+        self.assertIsNone(current_roster_decision({**data, "snapshot": {"id": 8}}, now))
+
     def test_generation_validation_does_not_mix_reports_or_fresh_rosters(self):
         frame = pd.DataFrame({"forecast_at": ["2026-12-04T10:00:00-05:00"] * 2,
                               "league_snapshot_id": [7, 7]})

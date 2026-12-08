@@ -1,6 +1,6 @@
 # Continuous learning and alerts
 
-Select **Daily summary** in the dashboard to see the current add/drop, a short watchlist, significant injury and rotation news, and the refresh status. The same summary is available in `data/daily-summary.md`. The app uses a local notification inbox. Refreshes update the same digest throughout the Europe/Berlin day. Forecast windows and evaluation origins follow the NBA's America/New_York calendar.
+Select **Daily summary** to see the next roster move from the preferred live matchup plan, a short watchlist, injury and rotation news, and the refresh and retraining status. The digest is also available in `data/daily-summary.md`. The app uses a local notification inbox. Refreshes update the same digest throughout the Europe/Berlin day. Forecast windows and evaluation origins follow the NBA's America/New_York calendar.
 
 ## Run locally
 
@@ -39,7 +39,7 @@ The agent runs at load and at minute 15 of each hour while the macOS user sessio
 | `learning_recommendation_outcomes` | Issued swaps, their two player totals and the difference for each horizon once both settle. |
 | `learning_alerts` | Timestamped state transitions for owned players and current candidates, with 48-hour suppression of repeated identical events. |
 
-A recommendation's observed gain is the suggested add's actual fantasy points minus the suggested drop's points over their original NBA opportunities, using the scoring rules at issuance. It measures the opportunity from the box scores. The ledger records advisory decisions. Actual ESPN lineup gains also depend on whether the swap was made, when it cleared, and where each player could start. Gain windows overlap, so the dashboard reports the mean and positive share per suggestion, plus error against projected gain. The displayed aggregate takes the first issue per NBA date to control for repeated intraday advice.
+The player comparison ledger measures each issued 7- or 14-day shortlist leader by subtracting the drop's observed fantasy points from the add's over their original NBA opportunities. The matchup plan's projected usable lineup points depend on when the acquisition clears and where each player could start. Gain windows overlap, so the dashboard reports the mean and positive share per comparison, plus error against projected gain. The displayed aggregate takes the first issue per NBA date to control for repeated intraday comparisons.
 
 Results settle after the local forecast window closes. A validated DNP or absence scores zero. An announced game subsequently canceled or moved past the horizon scores zero and is excluded from appearance calibration. New game IDs added after issuance are outside the frozen schedule. Missing boxes and ambiguous missing player identities keep an affected result unresolved. Recent settled rows are checked for corrections for four days after the horizon ends. Monitoring starts with the first recorded run. Previous overwritten reports cannot reconstruct advice or pregame observations.
 
@@ -55,7 +55,7 @@ Live drift or an explicit assessment request can trigger a challenger once 21 NB
 
 - Injury alerts follow changes between severity bands and affirmative active or observed-return signals. An absent report alone does not clear an injury.
 - Emerging-player and rotation alerts follow forecast signal changes for rostered players or current advice candidates. Temporary vacancies and sustainable opportunities retain their model labels.
-- A recommendation alert fires when the top swap appears, disappears, changes players or type, or when either horizon's gain moves by at least 10 points and 25% from the last alert.
+- A recommendation alert follows changes in the players or date of the next move in the preferred matchup plan. It also tracks large changes in projected lineup gain or simulated win probability.
 - An unchanged state produces no new alert. Identical transitions are suppressed for 48 hours.
 
 ## Verify

@@ -30,14 +30,15 @@ def drift(rows, horizon):
     recent_metrics = performance([row for row in rows if row["local_day"] in recent])
     reference_metrics = performance([row for row in rows if row["local_day"] in reference])
     flags = []
-    if all(group and group["rows"] >= 200 and group["origins"] >= 4
-           for group in (recent_metrics, reference_metrics)):
+    ready = all(group and group["rows"] >= 200 and group["origins"] >= 4
+                for group in (recent_metrics, reference_metrics))
+    if ready:
         current, previous = (group["mae_per_scheduled_game"] for group in (recent_metrics, reference_metrics))
         if current - previous >= max(1., previous * .2):
             flags.append("Live MAE increased")
         if recent_metrics["coverage80"] < min(.70, reference_metrics["coverage80"] - .10):
             flags.append("80% interval coverage fell")
-    return {"recent": recent_metrics, "reference": reference_metrics, "flags": flags}
+    return {"recent": recent_metrics, "reference": reference_metrics, "ready": ready, "flags": flags}
 
 
 def gain_rows(db):

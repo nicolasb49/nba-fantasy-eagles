@@ -94,7 +94,9 @@ def load_problem(args, *, get=fetch):
     owned = {int(entry["playerId"]) for team in matchup.teams.values()
              for entry in team["roster"]["entries"]}
     pool = [row for row in pool if row["status"] == "ROSTER" or row["player_id"] not in owned]
-    problem, eligible = build_problem(matchup, pool, forecasts, events, games, now)
+    valuations = matching_valuations(getattr(args, "valuations", None), snapshot["id"], forecast_at, args.team_id)
+    protected = {row["player_id"] for row in valuations["season_strategy"]["holds"]} if valuations else set()
+    problem, eligible = build_problem(matchup, pool, forecasts, events, games, now, protected_ids=protected)
     return PlanningContext(matchup, snapshot, forecast_at, now, pool, events, games, problem, eligible)
 
 

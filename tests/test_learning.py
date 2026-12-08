@@ -257,6 +257,7 @@ class IntegratedRefreshTests(unittest.TestCase):
             archive_run.assert_called_once()
             self.assertEqual(previous.read_text(), "previous")
             self.assertEqual(json.loads((folder / "streaming.json").read_text()), identity)
+            self.assertIsNone(archive_run.call_args.args[2]["roster_decision"])
             self.assertIn("matchup.json was held back", errors[0])
 
 

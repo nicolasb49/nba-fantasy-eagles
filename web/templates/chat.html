@@ -1,0 +1,50 @@
+<section class="panel conversation" id="conversation">
+    {% if chat.error %}
+        <p class="note note-warning">{{ chat.error }}</p>
+    {% else %}
+    <div class="pane-heading">
+        <div><h2>Ask the analyst</h2><p class="panel-intro">{{ chat.mode }}{% if chat.external %} · {{ chat.host }}{% endif %} · {{ chat.model }}</p></div>
+        {% if chat.turns %}
+        <form method="post" action="{{ url_for('analyst') }}">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="provider" value="{{ chat.identity }}">
+            <button class="button button-small" type="submit" name="action" value="clear">Clear conversation</button>
+        </form>
+        {% endif %}
+    </div>
+    {% if not chat.turns %}
+        <p class="note">Ask about your lineup, a player’s injury, a streaming plan, a trade or the playoffs.</p>
+        <div class="chat-prompts"><button class="button button-small" type="button" data-prompt>What if I wait until tomorrow to stream?</button><button class="button button-small" type="button" data-prompt>Which players are worth holding for the playoffs?</button></div>
+    {% endif %}
+    <div class="chat-history">
+    {% for turn in chat.turns %}
+        <article class="chat-turn">
+            <p class="question">{{ turn.question }}</p>
+            <div class="answer">
+                {% if turn.notice %}<p>{{ turn.notice }}</p>{% endif %}
+                {% for fact in turn.findings %}
+                <div class="finding">
+                    <h3>{{ fact.title }}</h3>
+                    <ul>{% for line in fact.lines %}<li>{{ line }}</li>{% endfor %}</ul>
+                    <p class="note">{{ fact.source }}{% if fact.observed_at %} · {{ local_time(fact.observed_at) }}{% endif %}</p>
+                    {% if fact.caveat %}<p class="note">{{ fact.caveat }}</p>{% endif %}
+                </div>
+                {% endfor %}
+                {% if turn.tools %}<p class="note">Tools used · {{ turn.tools|unique|join(', ')|replace('_', ' ') }}</p>{% endif %}
+            </div>
+        </article>
+    {% endfor %}
+    </div>
+    <form class="chat-form" method="post" action="{{ url_for('analyst') }}" data-chat-form>
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="provider" value="{{ chat.identity }}">
+        {% if chat.external %}
+        <label class="consent"><input type="checkbox" name="consent" value="yes" required{% if chat.consent %} checked{% endif %}>
+        Send this chat and selected league evidence to {{ chat.host }}</label>
+        {% endif %}
+        <label class="field"><span>Your question</span><textarea name="question" maxlength="{{ chat.max_question }}" required rows="2" placeholder="Ask about your fantasy team"></textarea></label>
+        <button class="button button-primary" type="submit" data-ask-button>Send question {{ ui.icon('arrow', 16) }}</button>
+        <span class="note" role="status" data-chat-status hidden>Checking the fantasy evidence…</span>
+    </form>
+    {% endif %}
+</section>

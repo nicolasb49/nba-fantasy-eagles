@@ -13,13 +13,14 @@ import sys
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from foundation import store
+from recommendations.decision import decision_expired, matchup_decision
+from . import LABEL
 from .digest import DEFAULT_ZONE, daily_summary, markdown
 from .history import NBA, archive, connect, reconcile
 from .metrics import evaluate
 
 
 ROOT = Path(__file__).resolve().parents[1]
-LABEL = "local.nba-fantasy-eagles.learning"
 
 
 def atomic_text(path, contents):
@@ -94,6 +95,7 @@ def refresh(args):
                 raise ValueError("The roster snapshot changed during the refresh. Run the refresh again.")
             version = (report["forecast_at"], report["league_snapshot_id"])
             artifacts = [recommendations]
+            report["roster_decision"] = None
             for name in ("trades.json", "streaming.json", "matchup.json"):
                 artifact = stage / name
                 if not artifact.is_file():
@@ -102,10 +104,15 @@ def refresh(args):
                     contents = json.loads(artifact.read_text())
                     if (contents["forecast_at"], contents["league_snapshot_id"]) != version:
                         raise ValueError("report belongs to a different forecast or league snapshot")
+                    if name == "matchup.json":
+                        decision = matchup_decision(contents)
+                        if not decision_expired(decision, datetime.now(NBA)):
+                            report["roster_decision"] = decision
                 except (ValueError, KeyError, TypeError) as exc:
                     errors.append(f"{name} was held back: {exc}")
                     continue
                 artifacts.append(artifact)
+            atomic_text(recommendations, json.dumps(report, indent=2) + "\n")
             archive(db, forecasts, report)
             published.mkdir(exist_ok=True)
             for path in forecasts.iterdir():

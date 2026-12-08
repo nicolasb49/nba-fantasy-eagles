@@ -72,7 +72,7 @@ def _events_by_player(events, days, now, games, teams):
     return points, play
 
 
-def build_problem(matchup, pool, forecasts, events, games, now):
+def build_problem(matchup, pool, forecasts, events, games, now, *, protected_ids=()):
     settings = matchup.settings
     roster_settings = settings["rosterSettings"]
     acquisition = settings["acquisitionSettings"]
@@ -119,6 +119,7 @@ def build_problem(matchup, pool, forecasts, events, games, now):
                       pid in days[0].frozen)
         if entry is not None:
             can_drop = (pid in rates and row["slot"] != 13 and not injured
+                        and pid not in protected_ids
                         and row["injury_status"] in (None, "", "ACTIVE", "HEALTHY", "NORMAL")
                         and (not undroppables or roster_player.get("droppable", row["droppable"]) == 1)
                         and pid not in matchup.pending_players)

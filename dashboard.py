@@ -1,4 +1,4 @@
-"""Data helpers shared by the local Streamlit dashboard."""
+"""Data helpers shared by the local dashboard and analyst."""
 from contextlib import closing
 from datetime import datetime, timedelta
 import json
@@ -8,6 +8,7 @@ from pathlib import Path
 import pandas as pd
 
 from forecast.__main__ import score
+from recommendations.decision import decision_expired, matchup_decision
 from streaming.espn import NBA_TIME
 
 POSITIONS = {0: "PG", 1: "SG", 2: "SF", 3: "PF", 4: "C", 5: "G", 6: "F"}
@@ -41,6 +42,19 @@ def inputs_stale(version, snapshot_id, now, source_times=()):
             or issued.astimezone(NBA_TIME).date() != now.astimezone(NBA_TIME).date()
             or now - issued > timedelta(hours=3)
             or any(datetime.fromisoformat(stamp) > issued for stamp in source_times if stamp))
+
+
+def current_roster_decision(data, now):
+    report = data.get("matchup")
+    if not report or data.get("matchup_stale"):
+        return None
+    version = report_version(report)
+    sources = (data.get("latest_injury_at"), data.get("schedule_fetched_at"))
+    if (version[0] != data.get("forecast_at")
+            or inputs_stale(version, data["snapshot"]["id"], now, sources)):
+        return None
+    decision = matchup_decision(report)
+    return None if decision_expired(decision, now) else decision
 
 
 def position_labels(value):

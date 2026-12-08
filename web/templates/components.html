@@ -1,0 +1,151 @@
+{% macro icon(name, size=20) %}
+<svg width="{{ size }}" height="{{ size }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+{% if name == 'ball' %}<circle cx="12" cy="12" r="9"/><path d="M5.6 5.6 18.4 18.4M18.4 5.6 5.6 18.4M3.3 10a8 8 0 0 0 7-6.7M20.7 14a8 8 0 0 0-7 6.7"/>
+{% elif name == 'home' %}<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>
+{% elif name == 'roster' or name == 'team' %}<circle cx="9" cy="8" r="3"/><path d="M3 19v-1a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v1M16 5a3 3 0 0 1 0 6m5 8v-1a5 5 0 0 0-4-4.9"/>
+{% elif name == 'player' %}<circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1.5A5.5 5.5 0 0 1 10.5 13h3a5.5 5.5 0 0 1 5.5 5.5V20"/>
+{% elif name == 'chat' %}<path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.5-3.5A7.5 7.5 0 1 1 20 11.5Z"/><path d="M9 10.5h7m-7 3h4"/>
+{% elif name == 'swap' %}<path d="M5 7h14m-4-4 4 4-4 4M19 17H5m4-4-4 4 4 4"/>
+{% elif name == 'calendar' %}<rect x="4" y="6" width="16" height="14" rx="2"/><path d="M8 3.5v5m8-5v5M4 10h16m-11 5h.01m3.98 0h.01m3.98 0h.01"/>
+{% elif name == 'score' %}<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M12 9v6M7 10v4m10-4v4"/>
+{% elif name == 'trade' %}<path d="m3.5 7 4-3 5.5 2 3.5-1.5 4 3v7L15 20l-5-3-3 1-3.5-3.5zM7 17l-2-2m3-4 3-4 3 3 4 5m-8 1 2-2m.5 4 2-2"/>
+{% elif name == 'trophy' %}<path d="M8 4h8v6a4 4 0 0 1-8 0zm0 2H4v2a4 4 0 0 0 4 4m8-6h4v2a4 4 0 0 1-4 4m-4 2v5m-4 1h8"/>
+{% elif name == 'rise' %}<path d="M4 17 10 11l4 4 6-8m-5 0h5v5"/>
+{% elif name == 'chart' %}<path d="M4 4v16h16M8 16v-4m4 4V8m4 8v-6m4 6V5"/>
+{% elif name == 'refresh' %}<path d="M20 10a8 8 0 0 0-14-4L4 8m0-4v4h4m-4 6a8 8 0 0 0 14 4l2-2m-4 0h4v4"/>
+{% elif name == 'menu' %}<path d="M4 6h16M4 12h16M4 18h16"/>
+{% elif name == 'arrow' %}<path d="M5 12h14m-5-5 5 5-5 5"/>
+{% elif name == 'chevron' %}<path d="m8 10 4 4 4-4"/>
+{% elif name == 'clock' %}<circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 1.5"/>
+{% endif %}
+</svg>
+{% endmacro %}
+
+{% macro select_field(field) %}
+{% if field.search %}
+<label class="field"><span>Find a player</span><input type="search" data-select-search placeholder="Type a name"></label>
+{% endif %}
+<label class="field"><span>{{ field.label }}</span>
+    <select name="{{ field.key }}">
+        {% for value, label in field.choices %}
+        <option value="{{ value }}"{% if value == field.value %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+    </select>
+</label>
+{% endmacro %}
+
+{% macro move(decision, lines, featured=false) %}
+<section class="move-card{% if featured %} move-feature{% endif %}"{% if decision and decision.move %} data-deadline="{{ decision.move.before }}"{% endif %}>
+    <div class="move-inner">
+        <p class="eyebrow move-eyebrow">{{ icon('swap', 17) }} Next roster move</p>
+        <div data-current-move>
+        {% if decision and decision.move %}
+            {% if lines|length > decision.move.actions|length + 1 %}
+            <p class="move-wait">{{ lines[0] }}</p>
+            {% endif %}
+            {% for action in decision.move.actions %}
+            <div class="move-pair">
+                <div><span class="move-label move-add">{{ action.action }}</span><strong>{{ action.player }}</strong></div>
+                <span class="move-arrow">{{ icon('arrow', 19) }}</span>
+                <div><span class="move-label">Drop</span><strong>{{ action.drop or 'Open roster slot' }}</strong></div>
+            </div>
+            {% endfor %}
+            <p class="move-time">{{ icon('clock', 16) }} Deadline {{ local_time(decision.move.before, '%d %b, %H:%M %Z') }}</p>
+            <div class="move-stats">
+                <div><strong>{{ '%+.1f'|format(decision.lineup_gain) }}</strong><span>Projected starter points</span></div>
+                <div><strong>{{ '%+.1f'|format(decision.win_gain_pp) }} pp</strong><span>Simulated win chance</span></div>
+            </div>
+            <p class="move-context">Full matchup plan vs hold</p>
+        {% else %}
+            <p class="move-message">{{ lines[0] }}</p>
+        {% endif %}
+        </div>
+        <p class="move-message" data-expired-move hidden>The move deadline has passed. Refresh all analysis to verify the next roster move.</p>
+        {% if featured %}<a class="text-link move-link" href="{{ url_for('page', slug='streaming') }}">Open streaming plan {{ icon('arrow', 16) }}</a>{% endif %}
+    </div>
+</section>
+{% endmacro %}
+
+{% macro checks(label, name, choices, selected) %}
+<fieldset class="choice-field"><legend>{{ label }}</legend>
+    <input type="search" class="choice-search" placeholder="Find a player" aria-label="Filter {{ label|lower }}" data-choice-search>
+    <div class="check-list">
+    {% for value, name_text in choices.items() %}
+        <label><input type="checkbox" name="{{ name }}" value="{{ value }}"{% if value in selected %} checked{% endif %}> {{ name_text }}</label>
+    {% endfor %}
+    </div>
+</fieldset>
+{% endmacro %}
+
+{% macro part(block) %}
+{% if block %}
+    {% if block.kind == 'panel' %}
+        <section class="panel"{% if block.anchor %} id="{{ block.anchor }}"{% endif %}>
+            <h2>{{ block.title }}</h2>
+            {% if block.note %}<p class="panel-intro">{{ block.note }}</p>{% endif %}
+            {% for item in block['items'] %}{{ part(item) }}{% endfor %}
+        </section>
+    {% elif block.kind == 'columns' %}
+        <div class="panel-grid">{% for item in block['items'] %}{{ part(item) }}{% endfor %}</div>
+    {% elif block.kind == 'details' %}
+        <details class="disclosure"{% if block.expanded %} open{% endif %}>
+            <summary><span>{{ block.title }}</span>{{ icon('chevron', 18) }}</summary>
+            <div class="disclosure-body">{% for item in block['items'] %}{{ part(item) }}{% endfor %}</div>
+        </details>
+    {% elif block.kind == 'metrics' %}
+        <div class="metrics">
+        {% for card in block.cards %}
+            <div class="metric"><span>{{ card.label }}</span><strong>{{ card.value }}</strong>
+            {% if card.context %}<small>{{ card.context }}</small>{% endif %}</div>
+        {% endfor %}
+        </div>
+    {% elif block.kind == 'note' and block.text %}
+        <p class="note note-{{ block.tone }}">{{ block.text }}</p>
+    {% elif block.kind == 'code' %}
+        <pre class="code">{{ block.text }}</pre>
+    {% elif block.kind == 'table' %}
+        {% if block.rows %}
+            <div class="table-component" data-table>
+                {% if block.search %}
+                <div class="table-tools">
+                    <label class="table-search"><span class="sr-only">Search rows</span><input type="search" data-search placeholder="Search rows"></label>
+                    <span data-row-count>{{ block.rows|length }} rows</span>
+                </div>
+                {% endif %}
+                <div class="table-wrap" tabindex="0" role="region" aria-label="Data table">
+                    <table>
+                        <thead><tr>{% for col in block.headings %}<th scope="col"><button type="button" class="sort" data-sort-column="{{ loop.index0 }}">{{ col }}<span aria-hidden="true"></span></button></th>{% endfor %}</tr></thead>
+                        <tbody>{% for row in block.rows %}<tr>
+                            {% for text, value in row %}<td{% if value is not none %} class="number" data-number="{{ value }}"{% endif %}>{{ text }}</td>{% endfor %}
+                        </tr>{% endfor %}</tbody>
+                    </table>
+                </div>
+                {% if block.search and block.rows|length > 20 %}
+                <div class="table-pages" data-pagination hidden><button type="button" class="button button-small" data-prev>Previous</button><span data-page></span><button type="button" class="button button-small" data-next>Next</button></div>
+                {% endif %}
+            </div>
+        {% else %}<p class="note note-muted">{{ block.empty }}</p>{% endif %}
+    {% elif block.kind == 'chart' %}
+        <div class="chart" role="group" aria-label="{{ block.label }}"><script type="application/json">{{ block.spec|tojson }}</script><div class="chart-canvas"></div></div>
+    {% elif block.kind == 'filters' %}
+        <form class="filter-form" method="get" action="{{ url_for('page', slug=slug, _anchor=block.anchor) }}" data-filter-form>
+        {% for key, value in block.hidden %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+        {% for field in block.fields %}{{ select_field(field) }}{% endfor %}
+        <button class="button button-small" type="submit">Apply</button>
+        </form>
+    {% elif block.kind == 'load_trade' %}
+        <form class="filter-form" method="get" action="{{ url_for('page', slug=slug, _anchor='analyzer') }}">
+            {% for key, value in block.hidden %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+            {{ select_field(block.field) }}
+            <button type="submit" class="button button-small" name="load" value="1">Load into analyzer</button>
+        </form>
+    {% elif block.kind == 'trade_form' %}
+        <form class="trade-form" method="get" action="{{ url_for('page', slug=slug, _anchor='analyzer') }}" data-trade-form>
+            {% for key, value in block.hidden %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+            <div class="filter-form">{{ select_field(block.field) }}<button class="button button-small" type="submit">Show roster</button></div>
+            <div class="panel-grid">{{ checks('You send', 'send', block.sends, block.sent) }}{{ checks('You receive', 'receive', block.receives, block.received) }}</div>
+            <button type="submit" class="button button-primary" name="analyze" value="1"{% if block.disabled %} disabled{% endif %}>Analyze package {{ icon('arrow', 16) }}</button>
+        </form>
+    {% endif %}
+{% endif %}
+{% endmacro %}

@@ -1,6 +1,6 @@
 # Fantasy Analyst
 
-Select **Fantasy Analyst** in the Streamlit dashboard after the league has been synced. Ask about roster roles, injuries, 7- and 14-day projections, add/drop advice, streaming, matchup odds, trades, or the verified playoff calendar. The chat can use earlier turns to resolve a follow-up such as “What if he misses the next game?”
+Select **Fantasy Analyst** in the dashboard after the league has been synced. Ask about roster roles, injuries, 7- and 14-day projections, add/drop advice, streaming, matchup odds, trades, or the verified playoff calendar. The chat can use earlier turns to resolve a follow-up such as “What if he misses the next game?”
 
 ## Local setup
 
@@ -14,7 +14,7 @@ In another terminal, with the app's Python environment active:
 
 ```sh
 ollama pull qwen3:4b-instruct
-streamlit run app.py --server.address 127.0.0.1
+python app.py
 ```
 
 If the Ollama desktop app already runs the server, enable its local-only setting or set `OLLAMA_NO_CLOUD=1` for that server. A tool-capable local model can be selected with `FANTASY_ANALYST_MODEL`. Set `FANTASY_ANALYST_URL` to change the loopback server address from `http://127.0.0.1:11434`. [Ollama local-only configuration](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features)
@@ -27,7 +27,7 @@ OLLAMA_NO_CLOUD=1 OLLAMA_MODELS="$PWD/data/ollama-runtime/models" ./data/ollama-
 
 ## Optional hosted model
 
-Providers that implement the OpenAI Chat Completions tool protocol can be configured at server startup. Export these values in the Streamlit process environment:
+Providers that implement the OpenAI Chat Completions tool protocol can be configured at server startup. Export these values in the dashboard process environment:
 
 | Variable | Value |
 | --- | --- |

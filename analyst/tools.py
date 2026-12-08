@@ -12,8 +12,9 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from dashboard import LINEUP_SLOTS, inputs_stale, player_history
+from dashboard import LINEUP_SLOTS, current_roster_decision, inputs_stale, player_history
 from foundation.http import SourceError, fetch
+from recommendations.decision import decision_lines
 from streaming.__main__ import load_problem
 from streaming.espn import NBA_TIME, acquisition_budget
 from streaming.optimizer import optimize
@@ -46,7 +47,7 @@ def registry(evidence):
              "Other views cover trade valuation and recent observed game results.",
              {"players": names(1), "view": string(("forecast", "injury", "history", "valuation", "all")),
               "horizon": string(("7", "14", "both"))}, ("players",), evidence.players),
-        Tool("get_advice", "Read ranked add/drop recommendations, protected holds, or emerging watchlist.",
+        Tool("get_advice", "Read the dashboard's next roster move, protected holds, or emerging watchlist.",
              {"view": string(("adds", "holds", "watchlist")), "player": string()}, (), evidence.advice),
         Tool("get_strategy", "Read the existing streaming, matchup, trade, playoff or calibration report.",
              {"report": string(("streaming", "matchup", "trades", "playoffs", "calibration")),
@@ -260,27 +261,22 @@ class Evidence:
         return findings
 
     def advice(self, view="adds", player=None):
+        pid = resolve(player, self.catalog) if player else None
+        if view == "adds":
+            decision = current_roster_decision(self.data, self.now)
+            lines = decision_lines(decision)
+            move = decision["move"] if decision else None
+            if pid is not None and decision and not any(
+                pid in (action["player_id"], action["drop_player_id"]) for action in (move or {}).get("actions", ())
+            ):
+                lines = (f"{self.catalog[pid]} is outside the next roster move.", *lines)
+            return [Finding("Next roster move", lines, "Live ESPN matchup plan",
+                            decision["generated_at"] if decision else "")]
+
         report, caveat = self.report("recommendations")
         summary = report["summary"]
         stamp = report.get("generated_at") or report["forecast_at"]
-        pid = resolve(player, self.catalog) if player else None
-        if view == "adds":
-            chosen = {item["player_id"] for item in summary["recommendations"]}
-            findings = []
-            rows = [item for item in summary["ranked_adds"] if pid is None or
-                    pid in (item["player_id"], item["drop_player_id"])]
-            for item in rows[:4]:
-                lines = [item["reason"], *item["risks"][:3]]
-                if item.get("season_gain") is not None:
-                    lines.append(f"Projected remaining-season lineup gain {num(item['season_gain'], '+.1f')} points.")
-                heading = "Recommended" if item["player_id"] in chosen else "Alternative"
-                findings.append(Finding(f"{heading} · add {item['player']} for {item['replaces']}",
-                                        tuple(lines), "Add/Drop model", stamp, caveat))
-            if findings:
-                return findings
-            lines = (("This player has no swap in the current shortlist." if pid is not None
-                      else "No add/drop cleared the current roster-fit and gain checks."),)
-        elif view == "holds":
+        if view == "holds":
             rows = [row for row in summary["holds"] if pid is None or pid == row["player_id"]]
             lines = tuple(f"{row['player']}: {row['reason']}" for row in rows[:8])
         else:
@@ -332,21 +328,16 @@ class Evidence:
         report, caveat = self.report("streaming")
         stamp = report["generated_at"]
         plans = report["plans"]
-        summaries = [report["decision"]]
         budget = report["acquisitions"]
         remaining = budget["budget_for_new_moves"]
-        summaries.append(f"Budget for new moves after pending claims: {remaining if remaining is not None else 'unlimited'}.")
+        summaries = [f"Budget for new moves after pending claims: {remaining if remaining is not None else 'unlimited'}."]
         for plan in plans.values():
             if plan:
                 summaries.append(f"{plan['label']}: {plan['points']:.1f} projected starter points, "
                                  f"{plan['incremental_points']:+.1f} vs hold, {plan['acquisitions']} adds.")
-        preferred = plans["optimizer"]
-        lines = (f"Protected roster players: {', '.join(report['protected_players']) or 'none'}.",
-                 *(plan_moves(preferred) or ["The reported plan holds the roster."]), *preferred["risks"][:3])
-        if any(day["actions"] and datetime.fromisoformat(day["before"]) <= self.now for day in preferred["days"]):
-            caveat = "A move deadline has passed. Refresh the streaming plan before acting."
-        return [Finding("Streaming strategy comparison", tuple(summaries), "Streaming optimizer", stamp, caveat),
-                Finding(preferred["label"], lines, "Streaming optimizer", stamp, caveat)]
+        summaries.append(f"Protected roster players: {', '.join(report['protected_players']) or 'none'}.")
+        return [*self.advice(),
+                Finding("Streaming points scenarios", tuple(summaries), "Streaming optimizer", stamp, caveat)]
 
     def _matchup_report(self):
         report, caveat = self.report("matchup")
@@ -364,7 +355,8 @@ class Evidence:
         ]
         lines.extend(f"{plan['label']}: {plan['matchup']['win']:.1%} simulated win chance."
                      for key, plan in plans.items() if key != current["strategy"])
-        findings = [Finding(f"Current matchup · {current['opponent']}", tuple(lines), "Matchup simulation", stamp,
+        findings = [*self.advice(),
+                    Finding(f"Current matchup · {current['opponent']}", tuple(lines), "Matchup simulation", stamp,
                             (caveat + " " if caveat else "") + "Odds depend on forecasts and current lineups.")]
         next_match = report.get("upcoming")
         if next_match:
@@ -417,7 +409,7 @@ class Evidence:
             lines = tuple(f"{player(row['add'])} for {player(row['drop'])}: "
                           f"{point_deltas(row['gain'], report['window'], bool(rounds))} projected starter points."
                           for row in targets)
-            findings.append(Finding("Season roster targets", lines, "Season strategy / lineup model", stamp, caveat))
+            findings.append(Finding("Season acquisition scenarios", lines, "Season strategy / lineup model", stamp, caveat))
         return findings
 
     def _trade_result(self, report, result, stamp, caveat=""):
@@ -478,6 +470,7 @@ class Evidence:
     @cached_property
     def streaming_inputs(self):
         args = SimpleNamespace(db=self.db_path, forecasts=self.forecast_dir,
+                               valuations=self.db_path.parent / "trades.json",
                                league_id=self.snapshot["league_id"], team_id=self.snapshot["team_id"],
                                season=self.snapshot["season"])
         deadline = monotonic() + 15

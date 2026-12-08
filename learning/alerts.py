@@ -3,6 +3,7 @@ from datetime import timedelta, timezone
 import json
 
 from forecast.opportunity import NO_SIGNAL, SEVERITY, status_key
+from recommendations.decision import decision_lines
 
 
 def signals(pool, injury_watch, roster, report):
@@ -10,6 +11,10 @@ def signals(pool, injury_watch, roster, report):
     top = next(iter(summary["recommendations"]), None)
     owned = {str(pid): (name, designation) for pid, name, designation in roster}
     watch = {str(row["player_id"]) for row in summary["watchlist"] + summary["ranked_adds"]}
+    decision = report.get("roster_decision")
+    move = decision["move"] if decision else None
+    if move:
+        watch.update(str(action["player_id"]) for action in move["actions"])
     injury_rows = {row["player_id"]: row for row in injury_watch}
     current = {"injury": {}, "emerging": {}, "rotation": {}, "recommendation": {}}
     for pid in sorted(owned.keys() | watch, key=lambda pid: (pid not in owned, int(pid))):
@@ -39,7 +44,14 @@ def signals(pool, injury_watch, roster, report):
                                         f"{float(row['delta_minutes']):+.1f} recent minutes per opportunity."]
         elif row.get("opportunity") == "return pressure" and int(row["games"]):
             current["rotation"][pid] = ["return pressure", f"{name}: returning teammates may reduce minutes."]
-    if top:
+    if move:
+        actions = move["actions"]
+        current["recommendation"]["top"] = [
+            [[action["player_id"] for action in actions], [action["drop_player_id"] for action in actions],
+             move["date"], decision["lineup_gain"], decision["win_gain_pp"]],
+            " ".join(decision_lines(decision)),
+        ]
+    elif top and "roster_decision" not in report:
         current["recommendation"]["top"] = [
             [top["player_id"], top["drop_player_id"], top["type"], top["expected_gain_7d"],
              top["expected_gain_14d"]],
@@ -66,7 +78,7 @@ def record_alerts(db, run_id, issued, current):
     for kind, subjects in current.items():
         prior = previous.get(kind, {})
         if kind == "recommendation" and prior and not subjects:
-            subjects = {"top": [[], "Pause the previous add/drop: no current swap clears the checks."]}
+            subjects = {"top": [[], "The previous add/drop is no longer the next roster move. Check the latest plan."]}
         for subject, (signal, message) in subjects.items():
             prior_signal = prior.get(subject, [None])[0]
             key = json.dumps(signal, separators=(",", ":"))
