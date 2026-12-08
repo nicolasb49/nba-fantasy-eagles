@@ -44,6 +44,7 @@ The analyst view names the configured destination and asks for session consent b
 | --- | --- |
 | “What's on my roster and who's injured?” | Latest ESPN roster snapshot and injury designations |
 | “What's Cade Cunningham's forecast? What if he misses the next game?” | Points, scheduled games, 80% interval, next-game availability and the existing missed-game projection |
+| “How does a player perform with and without a particular teammate?” | Validated shared-court minutes and team scoring plus league-scored whole-game comparisons, with sample sizes and a source link |
 | “Which add/drop swap is recommended and why?” | Ranked moves, injury or role risks, schedule and projected gains |
 | “Use at most one acquisition, keep Derrick White, and wait until tomorrow.” | Streaming solver with live acquisition limits, roster protections, lineup locks and the requested timing |
 | “What if I send this player and receive that player?” | Trade lineup matching for both teams, replacement pickups, required cuts, stress and upside |

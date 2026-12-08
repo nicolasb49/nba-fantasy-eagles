@@ -22,6 +22,9 @@ class Player:
     play: dict
     opportunity: str = ""
     retention_value: float = 0.
+    opportunity_drivers: str = ""
+    opportunity_confidence: str = ""
+    direct_replacements: int = 0
 
     @property
     def initial(self):

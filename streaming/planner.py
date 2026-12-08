@@ -142,7 +142,10 @@ def build_problem(matchup, pool, forecasts, events, games, now, *, protected_ids
         if release is not None and any(day.can_move and release < day.deadline for day in days):
             candidates.append(Player(pid, row["player"], row["status"], row["positions"],
                                      pos, None, False, not frozen, release, points[pid], play[pid],
-                                     forecast.get("opportunity", "")))
+                                     forecast.get("opportunity", ""),
+                                     opportunity_drivers=forecast.get("opportunity_drivers", ""),
+                                     opportunity_confidence=forecast.get("opportunity_confidence", ""),
+                                     direct_replacements=int(forecast.get("pbp_direct_replacements") or 0)))
 
     if (not initial or sum(not p.injured_reserve for p in initial) > roster_limit
             or caps and any(p.position is None for p in initial if not p.injured_reserve)
@@ -201,7 +204,10 @@ def public_plan(label, result, baseline):
             elif date > result["days"][0]["day"].date:
                 risks.append(f"{p.name} may be acquired by another manager before {date.isoformat()}.")
             if p.opportunity in ("temporary vacancy", "return pressure"):
-                risks.append(f"{p.name} has an injury-dependent role ({p.opportunity}).")
+                context = f" Teammate evidence: {p.opportunity_drivers}." if p.opportunity_drivers else ""
+                support = f" Confidence: {p.opportunity_confidence}." if p.opportunity_confidence else ""
+                sample = f" Observed {p.direct_replacements} direct substitutions." if p.direct_replacements else ""
+                risks.append(f"{p.name} has an injury-dependent role ({p.opportunity}).{context}{support}{sample}")
         daily.append({
             "date": date.isoformat(),
             "before": day["day"].deadline.isoformat(),

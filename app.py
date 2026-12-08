@@ -22,7 +22,7 @@ from web.data import ROOT, load_data
 from web.evaluation import backtest, overview, read_status
 from web.services import Conversations, Refreshes, analyst_settings, ask
 from web.trading import trades
-from web.ui import BERLIN, local_time, note
+from web.ui import BERLIN, local_time, note, source
 
 NAVIGATION = (
     ("Workspace", (("daily", "Daily summary", "home"), ("roster", "Roster overview", "roster"),
@@ -68,7 +68,7 @@ def create_app(folder=None, *, secret_key=None):
                       TRUSTED_HOSTS=["localhost", "127.0.0.1", "[::1]"])
     refreshes = Refreshes(folder)
     chats = Conversations()
-    app.jinja_env.globals.update(local_time=local_time, plotly_version=plotly_version)
+    app.jinja_env.globals.update(local_time=local_time, plotly_version=plotly_version, source=source)
 
     def csrf_token():
         return session.setdefault("token", secrets.token_urlsafe(32))

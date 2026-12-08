@@ -74,17 +74,28 @@ def sync_games(db, season, today, force=False):
 
 
 def sync_injuries(db, season):
-    source_at, rows = public.injury_report(season)
-    latest = db.execute("SELECT source_at FROM injury_snapshots WHERE season=? ORDER BY id DESC LIMIT 1",
+    source_at, rows, *metadata = public.injury_report(season, metadata=True)
+    latest = db.execute("SELECT source_at, id FROM injury_snapshots WHERE season=? ORDER BY id DESC LIMIT 1",
                         (season,)).fetchone()
     if latest and source_at < latest[0]:
         raise SourceError("Injury feed is older than the last snapshot")
     if latest and source_at == latest[0]:
+        if metadata:
+            with db:
+                db.executemany("""
+                    INSERT OR IGNORE INTO injury_report_metadata
+                    SELECT ?,?,?,?,?,?,? WHERE EXISTS (
+                        SELECT 1 FROM injuries WHERE snapshot_id=? AND report_id=?
+                    )
+                """, ((latest[1], *row, latest[1], row[0]) for row in metadata[0]))
         return f"{season}: injury feed already stored"
     with db:
         sid = db.execute("INSERT INTO injury_snapshots(observed_at,source_at,season) VALUES (?,?,?)",
                          (public.now(), source_at, season)).lastrowid
         db.executemany("INSERT INTO injuries VALUES (?,?,?,?,?,?,?,?)", ((sid, *row) for row in rows))
+        if metadata:
+            db.executemany("INSERT INTO injury_report_metadata VALUES (?,?,?,?,?,?,?)",
+                           ((sid, *row) for row in metadata[0]))
     return f"{season}: saved {len(rows)} injury reports"
 
 

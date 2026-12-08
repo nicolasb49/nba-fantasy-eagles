@@ -2,6 +2,7 @@
 from datetime import datetime
 import json
 from numbers import Real
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -37,6 +38,14 @@ def note(text, tone="muted"):
 
 def code(text):
     return {"kind": "code", "text": text}
+
+
+def source(label, url):
+    if isinstance(url, str):
+        parsed = urlsplit(url)
+        if parsed.scheme == "https" and parsed.netloc in ("www.espn.com", "site.api.espn.com"):
+            return {"kind": "source", "label": label, "url": url}
+    return None
 
 
 def metrics(*cards):

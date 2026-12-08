@@ -27,6 +27,7 @@
                     <h3>{{ fact.title }}</h3>
                     <ul>{% for line in fact.lines %}<li>{{ line }}</li>{% endfor %}</ul>
                     <p class="note">{{ fact.source }}{% if fact.observed_at %} · {{ local_time(fact.observed_at) }}{% endif %}</p>
+                    {{ ui.part(source("Open ESPN source", fact.source_url)) }}
                     {% if fact.caveat %}<p class="note">{{ fact.caveat }}</p>{% endif %}
                 </div>
                 {% endfor %}

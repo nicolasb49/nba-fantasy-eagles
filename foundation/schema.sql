@@ -72,3 +72,28 @@ FROM player_games p JOIN games g USING (game_id)
 WHERE g.listed AND g.final AND g.box_fetched_at IS NOT NULL AND NOT p.dnp
 WINDOW prior AS (PARTITION BY p.player_id, g.season ORDER BY g.tipoff, g.game_id
                  ROWS BETWEEN 5 PRECEDING AND 1 PRECEDING);
+
+CREATE TABLE IF NOT EXISTS injury_report_metadata (
+    snapshot_id INTEGER NOT NULL, report_id TEXT NOT NULL, source_url TEXT NOT NULL,
+    headline TEXT, injury_type TEXT, body_side TEXT, expected_return TEXT,
+    PRIMARY KEY (snapshot_id, report_id),
+    FOREIGN KEY (snapshot_id, report_id) REFERENCES injuries(snapshot_id, report_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS rotation_games (
+    game_id INTEGER PRIMARY KEY REFERENCES games, box_fetched_at TEXT NOT NULL,
+    fetched_at TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('validated','rejected','unavailable')),
+    source_url TEXT NOT NULL, validation_error TEXT
+);
+CREATE TABLE IF NOT EXISTS rotation_stints (
+    game_id INTEGER NOT NULL REFERENCES rotation_games ON DELETE CASCADE, stint INTEGER NOT NULL,
+    period INTEGER NOT NULL, start_seconds REAL NOT NULL, end_seconds REAL NOT NULL,
+    home_margin INTEGER NOT NULL, garbage INTEGER NOT NULL, closing INTEGER NOT NULL,
+    home_lineup TEXT NOT NULL, away_lineup TEXT NOT NULL, home_points INTEGER NOT NULL, away_points INTEGER NOT NULL,
+    PRIMARY KEY (game_id, stint)
+);
+CREATE TABLE IF NOT EXISTS rotation_substitutions (
+    game_id INTEGER NOT NULL REFERENCES rotation_games ON DELETE CASCADE, event INTEGER NOT NULL,
+    team_id INTEGER NOT NULL, period INTEGER NOT NULL, elapsed_seconds REAL NOT NULL,
+    entered INTEGER NOT NULL, exited INTEGER NOT NULL, PRIMARY KEY (game_id, event)
+);

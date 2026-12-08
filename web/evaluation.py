@@ -125,6 +125,27 @@ def backtest(data, query):
             f"{number(injury['recent_participation_brier'], 3)} recent-participation baseline."
             if count else "No completed player-games had an eligible pregame injury report in the archive.")))
     blocks = list(headline)
+    if rotation := evaluation.get("rotation_experiment"):
+        rows = []
+        for horizon, group in rotation["horizons"].items():
+            for name, result in group.get("paired_by_estimator", {group.get("estimator", "—"): group}).items():
+                rows.append({"Horizon": f"{horizon} days", "Estimator": name, "Status": group["status"],
+                             "Holdout player-windows": group["test_rows"], "Holdout origins": group["tested_origins"],
+                             "Existing MAE": result.get("baseline", {}).get("mae"),
+                             "Rotation MAE": result.get("rotation", {}).get("mae"),
+                             "Existing coverage": result.get("baseline", {}).get("coverage80"),
+                             "Rotation coverage": result.get("rotation", {}).get("coverage80")})
+        blocks.append(panel("Play-by-play feature comparison",
+                            note(f"{rotation['validated_games']} games validated at evaluation time. "
+                                 "The live fitted model still uses its existing features."),
+                            table(rows, percents=("Existing coverage", "Rotation coverage"))))
+    if calibration := evaluation.get("opportunity", {}).get("injury_status_calibration"):
+        blocks.append(panel("Injury availability calibration",
+                            note(f"{calibration['eligible_cases']} resolved uncertain designations. "
+                                 f"{calibration['holdout_cases']} holdout estimates met sample requirements."),
+                            note(f"Brier score {calibration['estimated_brier']:.3f} vs "
+                                 f"{calibration['incumbent_brier']:.3f} for the previous fixed weights.")
+                            if calibration["holdout_cases"] else None))
     models = [{"Horizon": f"{horizon} days", "Model": row["model"], "MAE": row["mae"], "RMSE": row["rmse"],
                "Conditional MAE": row["conditional_mae"]}
               for horizon, details in by_horizon.items() for row in details.get("models", [])]

@@ -1,15 +1,19 @@
 """Roster and player views over the shared forecast and league data."""
 import json
 import sqlite3
+from contextlib import closing
+from datetime import datetime
 
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 
 from dashboard import player_history
+from forecast.rotations import NBA, rotation_profile
+from foundation.public import INJURY_URL
 
 from .data import TEAM_ID
-from .ui import card, chart, details, filters, local_time, metrics, note, number, panel, select, table
+from .ui import card, chart, details, filters, local_time, metrics, note, number, panel, select, source, table
 
 
 def roster(data, query):
@@ -90,7 +94,9 @@ def emerging(data, query):
         items.append(note("No available players match the current opportunity and availability filters.", "info"))
     else:
         score, games = f"points_{horizon}d", f"games_{horizon}d"
-        candidates = candidates.sort_values(score, ascending=False, na_position="last")
+        candidates = candidates.sort_values(
+            (["confirmed_absence_driver"] if "confirmed_absence_driver" in candidates else []) + [score],
+            ascending=False, na_position="last")
         cols = {"player": "Player", "status": "Availability", "positions": "Positions", "injury_status": "ESPN injury",
                 score: f"Projected points · {horizon}d", games: "Scheduled games"}
         display = candidates[list(cols)].rename(columns=cols)
@@ -100,6 +106,10 @@ def emerging(data, query):
             ("opportunity", "Opportunity"), ("opportunity_drivers", "Teammates"),
             ("teammate_minutes_delta", "Next-game minute change from teammates"),
             ("teammate_involvement_delta", "Next-game involvement change from teammates"),
+            ("next_game_opportunity_points_delta", "Next-game points from teammate changes"),
+            ("opportunity_lift_games", "Modeled lift games in next 14 days"),
+            ("opportunity_confidence", "Opportunity evidence"),
+            ("confirmed_absence_driver", "ESPN lists a driver out"),
             (f"opportunity_adjustment_{horizon}d", "Fantasy points adjustment"),
         ):
             if field in candidates:
@@ -114,6 +124,8 @@ def emerging(data, query):
     else:
         visible = watch.rename(columns={
             "player": "Player", "status": "Report status", "source": "Source", "observed_at": "Observed at",
+            "reported_at": "Report published", "expected_return": "ESPN estimated return",
+            "injury_type": "Injury type", "body_side": "Side", "probability_basis": "Play estimate basis",
             "availability_evidence": "Forecast evidence", "consecutive_misses": "Games missed",
             "returning": "Returning", "next_game_play_probability": "Next-game play estimate",
             "detail": "Report details",
@@ -125,7 +137,7 @@ def emerging(data, query):
               anchor="emerging"),
         details("Current injury reports, absences and returns",
                 note("Report status is shown as published. Forecast evidence reflects the latest usable observation."),
-                injuries),
+                source("ESPN injury feed", INJURY_URL), injuries),
     ]
 
 
@@ -166,20 +178,59 @@ def player(data, query, db_path):
                          "Signals compare the latest five team opportunities with the preceding ten."))
     availability = []
     if pd.notna(prob := selected.get("next_game_play_probability")):
-        availability.extend([metrics(card("Next-game play estimate", f"{prob:.0%}", selected.get("availability_evidence")),
+        basis = selected.get("probability_basis")
+        availability.extend([metrics(card("Next-game play estimate", f"{prob:.0%}",
+                                          basis if pd.notna(basis) else selected.get("availability_evidence")),
                                      card("Minutes if playing", number(selected.get("next_game_minutes_if_playing"))),
                                      card("Consecutive games missed", number(selected.get("consecutive_misses"), 0))),
                              note("Early return from an extended absence." if str(selected.get("returning")).lower() == "true" else "")])
     if pd.notna(detail := selected.get("injury_detail")):
         availability.append(note(f"{detail} ({selected.get('injury_observed_at')})"))
+    if pd.notna(report := selected.get("report")):
+        picked_at = selected.get("injury_reported_at")
+        availability.append(note(f"ESPN report · {report}" +
+                                 (f" · Published {local_time(picked_at)}" if pd.notna(picked_at) else "")))
+    if pd.notna(expected := selected.get("injury_expected_return")):
+        availability.append(note(f"ESPN estimated return · {expected}. This is a source estimate."))
+    if pd.isna(selected.get("next_game_play_probability")) and pd.notna(basis := selected.get("probability_basis")):
+        availability.append(note(basis))
+    if source_link := source("ESPN injury source", selected.get("injury_source_url")):
+        availability.append(source_link)
     if pd.notna(opportunity := selected.get("opportunity")) and opportunity != "no opportunity signal":
         drivers = selected.get("opportunity_drivers")
         availability.append(note(opportunity.capitalize() + (f" · {drivers}" if pd.notna(drivers) else "")))
+        if pd.notna(selected.get("opportunity_confidence")):
+            availability.append(note(f"Evidence {selected['opportunity_confidence']} · "
+                                     f"next game {number(selected.get('teammate_minutes_delta'))} minutes and "
+                                     f"{number(selected.get('next_game_opportunity_points_delta'))} fantasy points "
+                                     "from changes in teammate availability · "
+                                     f"lift in {number(selected.get('opportunity_lift_games'), 0)} scheduled games (14 days)."))
     if pd.notna(missed := selected.get("if_next_game_missed_14d")):
         availability.append(note(f"14-day projection if the next game is missed · {number(missed)} points"))
     blocks = [panel(selected["player"], info[0], info[1], metrics(*cards), *info[2:], anchor="player")]
     if availability:
         blocks.append(panel("Availability and role", *availability))
+    try:
+        with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            profile = rotation_profile(db, player_id, datetime.now(NBA), query.get("teammate", type=int),
+                                       json.loads(data["snapshot"]["scoring_json"]))
+    except (OSError, sqlite3.Error, ValueError, KeyError) as exc:
+        blocks.append(note(f"Rotation archive unavailable: {exc}", "warning"))
+        profile = None
+    if profile:
+        teammate = select(query, "teammate", "Compare a teammate", {"none": "Select teammate", **profile["teammates"]})
+        blocks.append(panel("Observed NBA rotations",
+                            note(f"{profile['appearances']} appearances in {profile['team_games']} validated team games."),
+                            table(profile["minutes"]), details("Frequent lineups and substitutions",
+                                                                table(profile["lineups"]), table(profile["replacements"])),
+                            details("Competitive closing lineups", table(profile["closing_lineups"],
+                                                                         empty="No qualifying closing minutes.")),
+                            filters(query, teammate, anchor="rotations"),
+                            table(profile["on_off"]) if profile["teammate"] else None,
+                            note("On-court team scoring rates require ten minutes per split. Individual fantasy points "
+                                 "compare whole games where the teammate appeared or had an explicit DNP.")
+                            if profile["teammate"] else None,
+                            source("Latest validated game", profile["source_url"]), anchor="rotations"))
     try:
         history = player_history(db_path, player_id, json.loads(data["snapshot"]["scoring_json"]))
     except (sqlite3.Error, ValueError, KeyError) as exc:

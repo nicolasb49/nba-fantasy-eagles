@@ -18,6 +18,7 @@ from sklearn.preprocessing import StandardScaler
 from .opportunity import (FRESHNESS, PRESSURE, SEVERITY, SUSTAINABLE, TEMPORARY,
                           WATCH, InjuryHistory, injury_watch, prepare_boxes)
 from .opportunity_backtest import OpportunityModel
+from .rotations import RotationFeatures
 from .model_cache import load_cache, save_cache, refresh_models
 
 STAT = {0:"pts", 1:"blk", 2:"stl", 3:"ast", 6:"reb", 11:"turnovers",
@@ -395,6 +396,7 @@ def main():
               AND lower(replace(replace(f.injury_status, '_', ' '), '-', ' ')) IN ({placeholders})
             """, (snap[2], (now - FRESHNESS).isoformat(), *risky_tags))}
         opportunity = OpportunityModel(prepare_boxes(players), games, InjuryHistory(db))
+        rotation_features = RotationFeatures(db)
         reports, feed_at = opportunity.live_reports(
             2027, pd.Timestamp(now), injury_pool, snap[2], recent_designations)
         reported_game_check = opportunity.reported_game_check()
@@ -418,10 +420,20 @@ def main():
     report = {**cache["evaluation"], **version,
               "model": {"version": cache["version"], "assessment": decision}}
     report["opportunity"] = {"injury_report_replay": reported_game_check,
+                             "injury_status_calibration": opportunity.injuries.calibration.evaluate(SEVERITY),
+                             "validated_rotation_games": len(rotation_features.games),
                              "injury_feed_observed_at": feed_at}
+    experiment_path = (args.model_cache.parent if args.model_cache else args.out) / "rotation-evaluation.json"
+    if experiment_path.is_file():
+        try:
+            report["rotation_experiment"] = json.loads(experiment_path.read_text())
+        except (OSError, ValueError):
+            pass
     outputs = [predict_live(rows, cache["models"][int(h)]) for h, rows in live.groupby("horizon")]
     daily = []
     contextual = opportunity.adjust_live(pd.concat(outputs), 2027, today, reports, daily)
+    if not contextual.empty:
+        contextual = rotation_features.corroborate(rotation_features.add(contextual))
     out = contextual.merge(pool.drop(columns="player"), on="player_id", how="inner")
     if out.empty:
         parser.error("No live pool players have a usable NBA team and rotation")

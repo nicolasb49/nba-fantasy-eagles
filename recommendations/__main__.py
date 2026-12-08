@@ -54,7 +54,17 @@ def _opportunity_note(row):
     if label == "temporary vacancy":
         drivers = row.get("opportunity_drivers")
         context = f" tied to {drivers}" if drivers else ""
-        return f"Temporary rotation opportunity{context}."
+        points = row.get("next_game_opportunity_points_delta")
+        games = row.get("opportunity_lift_games")
+        supplement = ""
+        if points not in (None, "") and games not in (None, ""):
+            supplement = (f" Next game {_number(row, 'teammate_minutes_delta'):+.1f} minutes and "
+                          f"{float(points):+.1f} fantasy points from teammate changes. "
+                          f"Modeled lift in {int(float(games))} scheduled games. "
+                          f"Evidence: {row.get('opportunity_confidence') or 'limited'}.")
+            if direct := int(_number(row, "pbp_direct_replacements")):
+                supplement += f" Play-by-play recorded {direct} direct substitutions for the reported teammates."
+        return f"Temporary rotation opportunity{context}.{supplement}"
     if label == "sustainable breakout candidate":
         return "Minutes and offensive involvement increased even with the core rotation available."
     if label == "rotation watch":
@@ -261,6 +271,8 @@ def build_recommendations(roster, available, settings, backtest, snapshot, as_of
             "trend": row.get("trend"),
             "opportunity": row.get("opportunity"),
             "opportunity_drivers": row.get("opportunity_drivers"),
+            "confirmed_absence_driver": _flag(row, "confirmed_absence_driver"),
+            "opportunity_confidence": row.get("opportunity_confidence"),
             "next_game_play_probability": (
                 _number(row, "next_game_play_probability")
                 if row.get("next_game_play_probability") not in (None, "") else None),
@@ -270,6 +282,8 @@ def build_recommendations(roster, available, settings, backtest, snapshot, as_of
     watchlist.sort(key=lambda item: (
         item["emerging_candidate"],
         item["opportunity"] == "sustainable breakout candidate",
+        item["confirmed_absence_driver"],
+        item["opportunity_confidence"] == "supported",
         item["projected_points_14d"]), reverse=True)
     watchlist = watchlist[:5]
 

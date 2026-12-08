@@ -114,6 +114,8 @@ PRAGMA foreign_key_check;
 
 Generate 7- and 14-day player projections, prediction intervals and an injury watch. The [forecast workflow and backtest](FORECASTS.md) explains how availability and teammate workload affect projections and how temporary vacancies are distinguished from breakout candidates.
 
+Collect and validate play-by-play with `python -m foundation rotations --season 2027 --rotation-limit 100`. The [rotation evaluation](FORECASTS.md#play-by-play-rotation-and-injury-intelligence) describes the historical comparison, the injury evidence gate, and how the findings reach the dashboard and analyst.
+
 Turn current forecasts into roster-specific, advisory Add/Drop/Hold/Watchlist suggestions with the [recommendation workflow and backtest notes](RECOMMENDATIONS.md). Recommendations are local only; no ESPN transactions are submitted.
 
 Plan multiple scoring days against ESPN's current signing budget with `python3 -m streaming` or the dashboard's **Streaming** view. [Multi-day streaming planner](RECOMMENDATIONS.md#multi-day-streaming-planner)

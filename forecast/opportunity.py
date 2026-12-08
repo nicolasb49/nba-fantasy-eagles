@@ -1,10 +1,12 @@
 """Pregame availability and rotation scenarios from ESPN observations and NBA boxes."""
 from dataclasses import dataclass
 from datetime import timedelta
-import re
 
 import numpy as np
 import pandas as pd
+
+from foundation.public import INJURY_URL
+from .injury import InjuryCalibration, normalize_status as status_key
 
 SEVERITY = {"out": 0.0, "suspension": 0.0, "injured reserve": 0.0, "inactive": 0.0,
             "doubtful": .20, "questionable": .55, "day to day": .65,
@@ -18,10 +20,6 @@ PRESSURE = "return pressure"
 NO_SIGNAL = "no opportunity signal"
 
 
-def status_key(status):
-    return re.sub(r"[^a-z]+", " ", str(status).lower()).strip()
-
-
 @dataclass(frozen=True)
 class Report:
     status: str
@@ -31,6 +29,11 @@ class Report:
     detail: str | None = None
     reported_at: str | None = None
     player: str | None = None
+    source_url: str | None = None
+    headline: str | None = None
+    injury_type: str | None = None
+    side: str | None = None
+    expected_return: str | None = None
 
 
 class InjuryHistory:
@@ -40,6 +43,8 @@ class InjuryHistory:
             ORDER BY julianday(observed_at) DESC, id DESC
         """).fetchall()
         self.db = db
+        self.calibration = InjuryCalibration(db)
+        self.metadata = db.execute("SELECT 1 FROM sqlite_master WHERE name='injury_report_metadata'").fetchone()
 
     def as_of(self, season, cutoff):
         """Use one eligible edition. A missing row does not imply full health."""
@@ -51,14 +56,18 @@ class InjuryHistory:
             if observed_at < oldest or source_at < oldest:
                 continue
             reports = {}
-            rows = self.db.execute("""
-                SELECT player_id, status, team_id, reported_at, detail, player FROM injuries
-                WHERE snapshot_id=? AND player_id IS NOT NULL AND julianday(reported_at)<julianday(?)
+            extra = "m.source_url,m.headline,m.injury_type,m.body_side,m.expected_return" if self.metadata else "NULL,NULL,NULL,NULL,NULL"
+            join = "LEFT JOIN injury_report_metadata m USING(snapshot_id, report_id)" if self.metadata else ""
+            rows = self.db.execute(f"""
+                SELECT i.player_id,i.status,i.team_id,i.reported_at,i.detail,i.player,{extra}
+                FROM injuries i {join}
+                WHERE i.snapshot_id=? AND i.player_id IS NOT NULL AND julianday(i.reported_at)<julianday(?)
                 ORDER BY julianday(reported_at) DESC, report_id DESC
             """, (snapshot_id, cutoff.isoformat()))
-            for pid, status, team, reported, detail, player in rows:
+            for pid, status, team, reported, detail, player, url, headline, injury, side, expected in rows:
                 reports.setdefault(int(pid), Report(
-                    status, "ESPN injury feed", observed, team, detail, reported, player))
+                    status, "ESPN injury feed", observed, team, detail, reported, player, url or INJURY_URL,
+                    headline, injury, side, expected))
             return reports, observed
         return {}, None
 
@@ -121,11 +130,11 @@ def allocate(amount, weights, capacity):
 def injury_watch(forecasts, reports):
     """Keep source observations visible even when a player has no usable projection."""
     fields = ["player_id", "player", "team_id", "availability_evidence", "returning",
-              "consecutive_misses", "next_game_play_probability"]
+              "consecutive_misses", "next_game_play_probability", "probability_basis"]
     latest = forecasts.loc[forecasts.horizon.eq(14), fields].set_index("player_id")
     changes = latest[latest.returning | latest.availability_evidence.eq("observed absence")]
     columns = ["player_id", "player", "team_id", "status", "source", "observed_at",
-               "detail", *fields[3:]]
+               "detail", "reported_at", "source_url", "injury_type", "body_side", "expected_return", *fields[3:]]
     rows = []
     for pid in sorted(set(reports) | set(changes.index)):
         report = reports.get(pid)
@@ -138,6 +147,11 @@ def injury_watch(forecasts, reports):
             "source": report.source if report else "ESPN box scores",
             "observed_at": report.observed_at if report else None,
             "detail": report.detail if report else None,
+            "reported_at": report.reported_at if report else None,
+            "source_url": report.source_url if report else None,
+            "injury_type": report.injury_type if report else None,
+            "body_side": report.side if report else None,
+            "expected_return": report.expected_return if report else None,
         })
     return pd.DataFrame(rows, columns=columns)
 
@@ -151,10 +165,11 @@ class GameScenario:
     minute_transfer: np.ndarray
     involvement_transfer: np.ndarray
     drivers: np.ndarray
+    lead: int = 0
 
 
 class TeamRotation:
-    def __init__(self, history, completed, reports):
+    def __init__(self, history, completed, reports, availability=None):
         self.ids = history.player_id.drop_duplicates().to_numpy()
         self.index = {pid: i for i, pid in enumerate(self.ids)}
         self.names = history.drop_duplicates("player_id", keep="last").set_index("player_id").player
@@ -190,6 +205,9 @@ class TeamRotation:
         self.later_play = self.base_play.copy()
         self.performance = np.ones(shape)
         self.decay = np.zeros(shape)
+        self.availability = availability or {}
+        self.play_estimates = [None] * shape
+        self.probability_basis = [""] * shape
         for i in range(shape):
             played = self.played[known[:, i], i]
             minutes = self.lines["minutes"][known[:, i], i]
@@ -204,6 +222,7 @@ class TeamRotation:
                 for field, values in self.lines.items():
                     self.typical[field][i] = values[last, i].mean()
             self._availability(i, returned, history_available=bool(len(last)))
+            self._availability_estimate(i, played)
         self.role_rate = np.divide(self.typical["fp"], np.maximum(self.typical["minutes"], 8))
         self.usage_rate = self.typical["involvement"] / np.maximum(self.typical["minutes"], 8)
         self.core = np.argsort(-self.typical["minutes"])[:6]
@@ -214,12 +233,15 @@ class TeamRotation:
 
     def _availability(self, i, returned, history_available):
         key = self.keys[i]
-        probability = SEVERITY.get(key)
+        severity = SEVERITY.get(key)
+        probability = severity
         missed = self.missed[i]
+        if severity is not None and 0 < severity < 1:
+            probability = self.availability.get(key, {}).get("rate", self.base_play[i])
         if probability is not None:
             self.evidence[i] = self.reports[i].source
             self.next_play[i] = probability
-            self.decay[i] = 8 if probability == 0 else 4
+            self.decay[i] = 8 if severity == 0 else 4
             if probability > 0 and probability < 1:
                 self.performance[i] = .94
             if probability == 1 and self.regular[i] and missed >= 3:
@@ -232,8 +254,8 @@ class TeamRotation:
             self.evidence[i] = "observed return"
             self.next_play[i] = max(.90, self.base_play[i])
             self.decay[i] = 5
-        if (returned and probability not in (0., .20)
-                or probability == 1 and self.regular[i] and missed >= 3):
+        if (returned and severity not in (0., .20)
+                or severity == 1 and self.regular[i] and missed >= 3):
             self.later_play[i] = max(.85, self.base_play[i])
         if returned and (probability is None or probability > 0):
             # Avoid penalizing someone already playing their usual minutes.
@@ -243,6 +265,29 @@ class TeamRotation:
             self.performance[i] = min(self.performance[i], ratio if returned == 1 else (1 + ratio) / 2)
         if not history_available:
             self.performance[i] = 1
+
+    def _availability_estimate(self, i, played):
+        status = SEVERITY.get(self.keys[i])
+        report = self.reports[i]
+        if status == 0:
+            self.probability_basis[i] = f"Listed {report.status.lower()} by {report.source}; handled as absent in the plan"
+        elif status is not None and 0 < status < 1:
+            cohort = self.availability.get(self.keys[i])
+            if cohort:
+                self.play_estimates[i] = cohort["rate"]
+                self.probability_basis[i] = (f"Historical {report.status.lower()} reports across "
+                                             f"{cohort['games']} resolved player-games on {cohort['dates']} dates")
+            else:
+                self.probability_basis[i] = "Insufficient resolved pregame reports for this designation"
+        elif self.evidence[i] != "observed absence" and len(played) >= 5:
+            if self.return_games[i]:
+                observed = played[:-self.return_games[i]]
+                gap = trailing_run(observed, False)
+                played = observed[:-gap] if gap else observed
+            recent = played[-10:]
+            if len(recent) >= 5:
+                self.play_estimates[i] = float((recent.sum() + .5) / (len(recent) + 1))
+                self.probability_basis[i] = f"Observed participation in {len(recent)} recent comparable team games"
 
     def _role_evidence(self):
         minutes, usage = self.lines["minutes"], self.lines["involvement"]
@@ -315,11 +360,11 @@ class TeamRotation:
             transfers[field] = transfer
             projected[field] = baseline + transfer
         return GameScenario(play, load, projected["minutes"], projected["involvement"],
-                            transfers["minutes"], transfers["involvement"], drivers)
+                            transfers["minutes"], transfers["involvement"], drivers, lead)
 
     def opportunity(self, i, next_game):
         if next_game is None:
-            return NO_SIGNAL, ""
+            return NO_SIGNAL, []
         changes = next_game.drivers[:, i]
         donors = np.argsort(-np.abs(changes))
         # Also surface vacancies whose workload is already in the recent baseline.
@@ -339,7 +384,7 @@ class TeamRotation:
         else:
             label = WATCH if self.role_gain[i] else NO_SIGNAL
             drivers = []
-        return label, ", ".join(str(self.names.loc[self.ids[j]]) for j in drivers)
+        return label, drivers
 
     def points(self, baseline_rate, i, game):
         base_play, load = self.base_play[i], game.load[i]
@@ -362,21 +407,34 @@ class TeamRotation:
         status_probability = SEVERITY.get(self.keys[i])
         review = (status_probability is not None and status_probability < 1
                   or self.evidence[i] == "observed absence" or self.performance[i] < .90)
-        label, drivers = self.opportunity(i, first)
+        label, driver_ids = self.opportunity(i, first)
+        projected_lift = sum(g.minute_transfer[i] >= 1.5 and g.involvement_transfer[i] >= .75 for g in scenarios)
+        confirmed = any(self.reports[j] and self.reports[j].source == "ESPN injury feed"
+                        and SEVERITY.get(self.keys[j]) == 0 for j in driver_ids)
+        historical = any(self.minute_evidence[j, i] >= 2 and self.involvement_evidence[j, i] >= 1
+                         for j in driver_ids)
+        confidence = ("supported" if label == SUSTAINABLE or (confirmed and historical)
+                      else "limited" if label != NO_SIGNAL else "")
+        playable = first is not None and (status_probability is None or status_probability == 1 or first.lead <= 1)
         returning = bool(status_probability != 0 and (
             self.return_games[i] or (status_probability == 1 and self.performance[i] < 1)))
         return {
             "forecast": sum(forecast), "baseline_forecast": baseline,
             "opportunity_adjustment": sum(forecast) - baseline,
             "if_next_game_missed": sum(forecast[1:]), "opportunity": label,
-            "opportunity_drivers": drivers, "returning": returning,
+            "opportunity_drivers": ", ".join(str(self.names.loc[self.ids[j]]) for j in driver_ids),
+            "opportunity_driver_ids": ",".join(str(self.ids[j]) for j in driver_ids), "returning": returning,
             "consecutive_misses": int(self.missed[i]),
             "availability_evidence": self.evidence[i],
             "injury_review": bool(review),
             "report": report.status if report else "",
             "injury_detail": report.detail if report else "",
             "injury_observed_at": report.observed_at if report else "",
-            "next_game_play_probability": float(first.play[i]) if first else None,
+            "injury_reported_at": report.reported_at if report else "",
+            "injury_source_url": report.source_url if report else "",
+            "injury_expected_return": report.expected_return if report else "",
+            "probability_basis": self.probability_basis[i] if playable else "",
+            "next_game_play_probability": self.play_estimates[i] if playable else None,
             "next_game_minutes_if_playing": (
                 float(first.minutes[i] / first.play[i]) if first and first.play[i] > 0 else None),
             "next_game_workload_factor": (
@@ -386,4 +444,10 @@ class TeamRotation:
             "projected_involvement": sum(float(g.involvement[i]) for g in scenarios),
             "teammate_minutes_delta": float(first.minute_transfer[i]) if first else 0,
             "teammate_involvement_delta": float(first.involvement_transfer[i]) if first else 0,
+            "next_game_opportunity_points_delta": (
+                .65 * (first.minute_transfer[i] * self.role_rate[i] + .30 * (
+                    first.involvement_transfer[i] - first.minute_transfer[i] * self.usage_rate[i])) if first else 0.),
+            "opportunity_lift_games": int(projected_lift),
+            "opportunity_confidence": confidence,
+            "confirmed_absence_driver": confirmed,
         }

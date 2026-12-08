@@ -44,7 +44,7 @@ For a non-default data directory, set `FANTASY_DATA_DIR=/absolute/path` or use `
 - **Trades** shows league-wide player valuations, buy-low and sell-high signals and an interactive two-sided analyzer with roster cuts and replacement scenarios.
 - **Season strategy** shows individual rest-of-season forecasts, the verified ESPN playoff calendar, schedule grades, projected positional depth and hold, acquisition and trade targets.
 - **Emerging players** ranks available players by forecast horizon and opportunity type. The injury watch shows source reports, observed absences and returns.
-- **Player analysis** shows estimated availability and minutes, teammate drivers, projection intervals, recent role changes and the league-scored game log.
+- **Player analysis** shows availability evidence, published injury details and estimated return dates, teammate drivers, projection intervals, recent role changes and the league-scored game log. Validated play-by-play adds closing lineups, garbage-time minutes, substitutions and a teammate comparison selector.
 - **Backtest & trends** reports historical forecast error, interval coverage, role-signal persistence, the box-score rotation replay and pregame injury report coverage.
 
 Daily summary, Add / Drop, Streaming, Matchup, Season strategy and Fantasy Analyst use the preferred live matchup plan for the next roster move. It accounts for remaining ESPN acquisitions, lineup slots and roster deadlines. The first step can be an add, a scheduled wait or a hold. After a deadline passes or a new forecast supersedes the plan, run **Refresh all analysis** to confirm the next step. The other scenarios show how different players, timelines and goals affect the projections.

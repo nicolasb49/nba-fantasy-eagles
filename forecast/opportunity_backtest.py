@@ -37,7 +37,10 @@ class OpportunityModel:
         completed = self.calendar[(self.calendar.season == season)
                                   & (self.calendar.day < day) & self.calendar.final.eq(1)]
         calendars = dict(tuple(completed.groupby("team_id")))
-        rotations = {team: TeamRotation(records, calendars[team], reports or {})
+        availability = (self.injuries.calibration.before(
+            pd.Timestamp(day, unit="D").tz_localize("America/New_York").to_pydatetime())
+                        if reports and hasattr(self.injuries, "calibration") else {})
+        rotations = {team: TeamRotation(records, calendars[team], reports or {}, availability)
                      for team, records in history.groupby("team_id") if team in calendars}
         result = rotations, mismatches
         if reports is None:

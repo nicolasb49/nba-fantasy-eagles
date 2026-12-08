@@ -113,10 +113,10 @@ def streaming(data, query, decision):
     } for row in plan["days"]]), *(note(risk, "warning") for risk in plan["risks"]),
         note="Scoring dates use NBA Eastern time. Action deadlines use Berlin time.", anchor="daily-plan"))
     lineup = [{"Date": row["date"], "Slot": item["slot"], "Player": item["player"],
-               "Expected points": item["points"], "Play estimate": item["play_probability"]}
+               "Expected points": item["points"], "Planning availability weight": item["play_probability"]}
               for row in plan["days"] for item in row["lineup"]]
     blocks.append(details("Lineup assignments and protected players",
-                          table(lineup, percents=("Play estimate",)),
+                          table(lineup, percents=("Planning availability weight",)),
                           note("Protected · " + ", ".join(report["protected_players"])),
                           note("Eligible to stream · " + ", ".join(report["streamable_roster_players"])
                                if report["streamable_roster_players"] else ""),

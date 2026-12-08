@@ -103,6 +103,8 @@
         <p class="note note-{{ block.tone }}">{{ block.text }}</p>
     {% elif block.kind == 'code' %}
         <pre class="code">{{ block.text }}</pre>
+    {% elif block.kind == 'source' %}
+        <a class="text-link" href="{{ block.url }}" target="_blank" rel="noopener noreferrer">{{ block.label }} {{ icon('arrow', 16) }}</a>
     {% elif block.kind == 'table' %}
         {% if block.rows %}
             <div class="table-component" data-table>

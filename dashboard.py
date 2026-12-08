@@ -105,7 +105,10 @@ def combine_forecasts(players, forecasts):
                      "next_game_minutes_if_playing", "next_game_workload_factor",
                      "availability_evidence", "consecutive_misses", "returning", "report",
                      "injury_detail", "injury_observed_at", "teammate_minutes_delta",
-                     "teammate_involvement_delta")),
+                     "teammate_involvement_delta", "injury_reported_at", "injury_expected_return",
+                     "injury_source_url", "probability_basis", "opportunity_lift_games", "opportunity_confidence",
+                     "confirmed_absence_driver", "next_game_opportunity_points_delta", "pbp_games",
+                     "pbp_minutes", "pbp_closing_minutes", "pbp_garbage_minutes")),
     }
     for number, (horizon, fields) in horizons.items():
         fields = (*fields, "expected_games", "opportunity_adjustment")
@@ -140,7 +143,9 @@ def combine_forecasts(players, forecasts):
                    "opportunity_adjustment_7d", "opportunity_adjustment_14d",
                    "next_game_play_probability", "next_game_minutes_if_playing",
                    "next_game_workload_factor", "consecutive_misses",
-                   "teammate_minutes_delta", "teammate_involvement_delta"):
+                   "teammate_minutes_delta", "teammate_involvement_delta", "opportunity_lift_games",
+                   "next_game_opportunity_points_delta", "pbp_games", "pbp_minutes",
+                   "pbp_closing_minutes", "pbp_garbage_minutes"):
         if column in result:
             result[column] = pd.to_numeric(result[column], errors="coerce")
     if "emerging_candidate" in result:

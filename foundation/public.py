@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import json
 import re
 
@@ -115,11 +115,15 @@ def boxscore(game, get=fetch):
     return rows, unresolved
 
 
-def injury_report(season, get=fetch):
-    page = get(f"{SITE}/injuries?limit=100")
+INJURY_URL = f"{SITE}/injuries?limit=100"
+
+
+def injury_report(season, get=fetch, *, metadata=False):
+    page = get(INJURY_URL)
     if page["season"]["year"] != season:
         raise SourceError("Injury feed belongs to another season")
     rows = []
+    details = []
     for team in page["injuries"]:
         for item in team["injuries"]:
             athlete = item["athlete"]
@@ -130,6 +134,16 @@ def injury_report(season, get=fetch):
                     if match:
                         pid = int(match[1])
                         break
+            headline, comment = item.get("shortComment"), item.get("longComment")
+            explanation = " ".join(dict.fromkeys(text for text in (headline, comment) if text))
             rows.append((item["id"], pid, athlete["displayName"], int(team["id"]), item["status"],
-                         timestamp(item["date"]), item.get("longComment") or item.get("shortComment")))
-    return timestamp(page["timestamp"]), rows
+                         timestamp(item["date"]), explanation or None))
+            extra = item.get("details") or {}
+            try:
+                expected = date.fromisoformat(extra.get("returnDate", "")).isoformat()
+            except (TypeError, ValueError):
+                expected = None
+            diagnosis = " · ".join(extra[key] for key in ("type", "detail") if extra.get(key))
+            details.append((item["id"], INJURY_URL, headline, diagnosis or None, extra.get("side"), expected))
+    result = timestamp(page["timestamp"]), rows
+    return (*result, details) if metadata else result
