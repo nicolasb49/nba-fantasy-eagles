@@ -129,6 +129,7 @@ def build_problem(matchup, pool, forecasts, events, games, now, *, protected_ids
                                   forecast.get("opportunity", ""), max(0., rates.get(pid, 0))))
             continue
         if (not teams[pid] or pid in matchup.pending_players or injured
+                or str(forecast.get("confirmed_driver_conflict", "")).lower() == "true"
                 or row["injury_status"] not in (None, "", "ACTIVE", "HEALTHY", "NORMAL")
                 or not points.get(pid) or not any(v > 0 for v in points[pid].values())
                 or not row["positions"].intersection(slots) or pos is None and caps):

@@ -66,6 +66,7 @@ class OpportunityModel:
                               for i, offset in enumerate(schedule.day - day)])
                 for row in players.itertuples():
                     result = rotation.summarize(row.player_id, scenarios, row.forecast)
+                    result["next_game_tipoff"] = schedule.tipoff.iloc[0] if scenarios else None
                     results.append({"row_index": row.Index, **result})
                     if daily is not None and horizon == 14 and scenarios:
                         index = rotation.index[row.player_id]

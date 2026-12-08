@@ -56,7 +56,7 @@ def card(label, value, context=""):
     return {"label": label, "value": value, "context": context}
 
 
-def chart(figure, height=340):
+def chart(figure, height=340, *, label=None):
     figure.update_layout(
         template="plotly_dark", height=height, autosize=True,
         colorway=["#8fe0aa", "#edba71", "#9aa9ef", "#f38f87", "#93c5d3", "#d0a6de"],
@@ -68,7 +68,7 @@ def chart(figure, height=340):
     figure.update_xaxes(gridcolor="#273a33", linecolor="#273a33", automargin=True)
     figure.update_yaxes(gridcolor="#273a33", linecolor="#273a33", automargin=True)
     return {"kind": "chart", "spec": json.loads(pio.to_json(figure)),
-            "label": figure.layout.title.text or "Interactive chart"}
+            "label": label or figure.layout.title.text or "Interactive chart"}
 
 
 def _cell(value, percent):
@@ -105,7 +105,7 @@ def select(query, key, label, options, default=None, *, search=False):
             "value": value if value in allowed else fallback}
 
 
-def filters(query, *fields, anchor=None):
+def filters(query, *fields, anchor=None, auto=True):
     keys = {field["key"] for field in fields}
-    return {"kind": "filters", "fields": fields, "anchor": anchor,
+    return {"kind": "filters", "fields": fields, "anchor": anchor, "auto": auto,
             "hidden": [(key, value) for key, value in query.items(multi=True) if key not in keys]}

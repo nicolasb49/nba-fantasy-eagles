@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 from foundation.public import INJURY_URL
-from .injury import InjuryCalibration, normalize_status as status_key
+from .injury import InjuryCalibration, normalize_status as status_key, wilson_interval
 
 SEVERITY = {"out": 0.0, "suspension": 0.0, "injured reserve": 0.0, "inactive": 0.0,
             "doubtful": .20, "questionable": .55, "day to day": .65,
@@ -130,8 +130,9 @@ def allocate(amount, weights, capacity):
 def injury_watch(forecasts, reports):
     """Keep source observations visible even when a player has no usable projection."""
     fields = ["player_id", "player", "team_id", "availability_evidence", "returning",
-              "consecutive_misses", "next_game_play_probability", "probability_basis"]
-    latest = forecasts.loc[forecasts.horizon.eq(14), fields].set_index("player_id")
+              "consecutive_misses", "next_game_play_probability", "probability_basis",
+              "next_game_play_low", "next_game_play_high", "next_game_tipoff"]
+    latest = forecasts.loc[forecasts.horizon.eq(14)].reindex(columns=fields).set_index("player_id")
     changes = latest[latest.returning | latest.availability_evidence.eq("observed absence")]
     columns = ["player_id", "player", "team_id", "status", "source", "observed_at",
                "detail", "reported_at", "source_url", "injury_type", "body_side", "expected_return", *fields[3:]]
@@ -165,6 +166,7 @@ class GameScenario:
     minute_transfer: np.ndarray
     involvement_transfer: np.ndarray
     drivers: np.ndarray
+    involvement_drivers: np.ndarray
     lead: int = 0
 
 
@@ -207,6 +209,7 @@ class TeamRotation:
         self.decay = np.zeros(shape)
         self.availability = availability or {}
         self.play_estimates = [None] * shape
+        self.play_intervals = [(None, None)] * shape
         self.probability_basis = [""] * shape
         for i in range(shape):
             played = self.played[known[:, i], i]
@@ -275,6 +278,7 @@ class TeamRotation:
             cohort = self.availability.get(self.keys[i])
             if cohort:
                 self.play_estimates[i] = cohort["rate"]
+                self.play_intervals[i] = wilson_interval(cohort["appearances"], cohort["games"])
                 self.probability_basis[i] = (f"Historical {report.status.lower()} reports across "
                                              f"{cohort['games']} resolved player-games on {cohort['dates']} dates")
             else:
@@ -287,6 +291,7 @@ class TeamRotation:
             recent = played[-10:]
             if len(recent) >= 5:
                 self.play_estimates[i] = float((recent.sum() + .5) / (len(recent) + 1))
+                self.play_intervals[i] = wilson_interval(int(recent.sum()), len(recent))
                 self.probability_basis[i] = f"Observed participation in {len(recent)} recent comparable team games"
 
     def _role_evidence(self):
@@ -339,6 +344,7 @@ class TeamRotation:
         # remains in the baseline. A return releases a negative change for replacements.
         change = self.base_play - load
         drivers = np.zeros((len(self.ids), len(self.ids)))
+        involvement_drivers = np.zeros_like(drivers)
         transfers = {}
         projected = {}
         for field, weights, cap, ceiling in (
@@ -357,10 +363,12 @@ class TeamRotation:
                 transfer += step if up else -step
                 if field == "minutes":
                     drivers[driver] = step if up else -step
+                else:
+                    involvement_drivers[driver] = step if up else -step
             transfers[field] = transfer
             projected[field] = baseline + transfer
         return GameScenario(play, load, projected["minutes"], projected["involvement"],
-                            transfers["minutes"], transfers["involvement"], drivers, lead)
+                            transfers["minutes"], transfers["involvement"], drivers, involvement_drivers, lead)
 
     def opportunity(self, i, next_game):
         if next_game is None:
@@ -409,8 +417,14 @@ class TeamRotation:
                   or self.evidence[i] == "observed absence" or self.performance[i] < .90)
         label, driver_ids = self.opportunity(i, first)
         projected_lift = sum(g.minute_transfer[i] >= 1.5 and g.involvement_transfer[i] >= .75 for g in scenarios)
-        confirmed = any(self.reports[j] and self.reports[j].source == "ESPN injury feed"
-                        and SEVERITY.get(self.keys[j]) == 0 for j in driver_ids)
+        confirmed_drivers = [j for j in driver_ids if self.reports[j] and self.reports[j].source == "ESPN injury feed"
+                             and SEVERITY.get(self.keys[j]) == 0]
+        confirmed = bool(confirmed_drivers)
+        absence_lifts = [(float(game.drivers[confirmed_drivers, i].sum()),
+                         float(game.involvement_drivers[confirmed_drivers, i].sum())) for game in scenarios] if confirmed else []
+        absence_minutes, absence_involvement = absence_lifts[0] if absence_lifts else (0., 0.)
+        absence_points = .65 * (absence_minutes * self.role_rate[i] + .30 * (
+            absence_involvement - absence_minutes * self.usage_rate[i]))
         historical = any(self.minute_evidence[j, i] >= 2 and self.involvement_evidence[j, i] >= 1
                          for j in driver_ids)
         confidence = ("supported" if label == SUSTAINABLE or (confirmed and historical)
@@ -435,6 +449,14 @@ class TeamRotation:
             "injury_expected_return": report.expected_return if report else "",
             "probability_basis": self.probability_basis[i] if playable else "",
             "next_game_play_probability": self.play_estimates[i] if playable else None,
+            "next_game_play_low": self.play_intervals[i][0] if playable else None,
+            "next_game_play_high": self.play_intervals[i][1] if playable else None,
+            "confirmed_absence_driver_ids": ",".join(str(self.ids[j]) for j in confirmed_drivers),
+            "confirmed_absence_driver_names": " · ".join(str(self.names.loc[self.ids[j]]) for j in confirmed_drivers),
+            "confirmed_absence_minutes": absence_minutes,
+            "confirmed_absence_involvement": absence_involvement,
+            "confirmed_absence_points": float(absence_points),
+            "confirmed_absence_lift_games": sum(minutes >= 1.5 and usage >= .75 for minutes, usage in absence_lifts),
             "next_game_minutes_if_playing": (
                 float(first.minutes[i] / first.play[i]) if first and first.play[i] > 0 else None),
             "next_game_workload_factor": (

@@ -6,11 +6,31 @@ import re
 
 
 UNCERTAIN = {"doubtful", "questionable", "day to day", "game time decision", "probable"}
+ABSENT = {"out", "suspension", "suspended", "injured reserve", "inactive"}
+ACTIVE = {"available", "active", "healthy", "normal"}
 
 
 def normalize_status(status):
     key = re.sub(r"[^a-z]+", " ", str(status).lower()).strip()
-    return {"dtd": "day to day", "gtd": "game time decision"}.get(key, key)
+    return {"dtd": "day to day", "gtd": "game time decision", "ir": "injured reserve",
+            "suspended": "suspension"}.get(key, key)
+
+
+def status_conflict(published, fantasy):
+    observed, badge = normalize_status(published), normalize_status(fantasy)
+    return ((observed in ABSENT and badge in ACTIVE | UNCERTAIN)
+            or (badge in ABSENT and observed in ACTIVE | UNCERTAIN)
+            or {observed, badge} == {"doubtful", "probable"})
+
+
+def wilson_interval(successes, count):
+    """Sampling uncertainty for an observed appearance rate."""
+    center = successes / count
+    z = 1.959963984540054
+    shift = z * z / (2 * count)
+    half = z * math.sqrt(center * (1 - center) / count + (z / (2 * count)) ** 2)
+    scale = 1 + 2 * shift
+    return max(0., (center + shift - half) / scale), min(1., (center + shift + half) / scale)
 
 
 def _cohorts(cases):
@@ -24,7 +44,8 @@ def _cohorts(cases):
         days = len({stamp[:10] for stamp, _, _ in rows})
         players = len({pid for _, pid, _ in rows})
         if len(rows) >= 20 and days >= 5 and players >= 10:
-            result[key] = {"rate": (sum(played for _, _, played in rows) + .5) / (len(rows) + 1),
+            appearances = sum(played for _, _, played in rows)
+            result[key] = {"rate": (appearances + .5) / (len(rows) + 1), "appearances": appearances,
                            "games": len(rows), "dates": days, "players": players}
     return result
 

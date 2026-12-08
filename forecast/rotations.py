@@ -24,11 +24,13 @@ def _lineup(value):
     return tuple(json.loads(value))
 
 
-def _stint_query(where):
+STINT_FIELDS = """g.game_id,g.season,g.tipoff,g.home_id,g.away_id,s.end_seconds-s.start_seconds,
+                  s.closing,s.garbage,s.home_lineup,s.away_lineup,s.home_points,s.away_points"""
+
+
+def _stint_query(where, *, fields=STINT_FIELDS):
     return f"""
-        SELECT g.game_id,g.season,g.tipoff,g.home_id,g.away_id,s.end_seconds-s.start_seconds,
-               s.closing,s.garbage,s.home_lineup,s.away_lineup,s.home_points,s.away_points
-        FROM rotation_stints s JOIN rotation_games r USING(game_id) JOIN games g USING(game_id)
+        SELECT {fields} FROM rotation_stints s JOIN rotation_games r USING(game_id) JOIN games g USING(game_id)
         WHERE r.status='validated' AND r.box_fetched_at=g.box_fetched_at AND g.final AND g.listed
         {where} ORDER BY g.tipoff,g.game_id,s.stint
     """
@@ -80,7 +82,8 @@ class RotationFeatures:
         counts = []
         for row in rows.itertuples():
             games = Counter()
-            for donor in (int(id_) for id_ in row.opportunity_driver_ids.split(",") if id_):
+            driver_ids = getattr(row, "confirmed_absence_driver_ids", row.opportunity_driver_ids)
+            for donor in (int(id_) for id_ in driver_ids.split(",") if id_):
                 for day, gid, count in self.replacements.get((row.season, row.team_id, row.player_id, donor), ()):
                     if row.day - WINDOW <= day < row.day:
                         games[gid] += count
@@ -91,6 +94,29 @@ class RotationFeatures:
         supported = out.confirmed_absence_driver & out.pbp_replacement_games.ge(2) & out.pbp_direct_replacements.ge(3)
         out.loc[supported & out.opportunity.eq("temporary vacancy"), "opportunity_confidence"] = "supported"
         return out
+
+
+def teammate_box_splits(db, team_id, gids, pid, teammate, scoring):
+    """Compare game-level production against explicit appearances and DNPs."""
+    if not gids or not teammate or not scoring:
+        return {}
+    from .__main__ import score
+
+    fantasy = {}
+    marks = ",".join("?" for _ in gids)
+    frame = pd.read_sql(f"""
+        SELECT * FROM player_games WHERE team_id=? AND game_id IN ({marks})
+          AND player_id IN (?,?)
+    """, db, params=(team_id, *gids, pid, teammate))
+    actor = frame[(frame.player_id == pid) & frame.dnp.eq(0)].copy()
+    companion = set(frame.loc[frame.player_id.eq(teammate) & frame.dnp.eq(0), "game_id"])
+    known_absent = set(frame.loc[frame.player_id.eq(teammate) & frame.dnp.eq(1), "game_id"])
+    # Box absence comparisons only use explicit DNPs, not missing IDs or a different team stint.
+    actor["fp"] = score(actor, scoring)
+    for label, base in (("with", companion), ("without", known_absent)):
+        data = actor.loc[actor.game_id.isin(base), "fp"]
+        fantasy[label] = {"games": len(data), "fp": float(data.mean()) if len(data) else None}
+    return fantasy
 
 
 def rotation_profile(db, pid, cutoff, teammate=None, scoring=None):
@@ -143,21 +169,7 @@ def rotation_profile(db, pid, cutoff, teammate=None, scoring=None):
         SELECT entered,exited,count(*) FROM rotation_substitutions WHERE team_id=? AND game_id IN ({marks})
         AND (entered=? OR exited=?) GROUP BY entered,exited ORDER BY count(*) DESC,entered,exited LIMIT 8
     """, (team_id, *gids, pid, pid)))
-    fantasy = {}
-    if teammate and scoring and used:
-        from .__main__ import score
-        frame = pd.read_sql(f"""
-            SELECT * FROM player_games WHERE team_id=? AND game_id IN ({marks})
-              AND player_id IN (?,?)
-        """, db, params=(team_id, *gids, pid, teammate))
-        actor = frame[(frame.player_id == pid) & frame.dnp.eq(0)].copy()
-        companion = set(frame.loc[frame.player_id.eq(teammate) & frame.dnp.eq(0), "game_id"])
-        known_absent = set(frame.loc[frame.player_id.eq(teammate) & frame.dnp.eq(1), "game_id"])
-        # Box absence comparisons only use explicit DNPs, not missing IDs or a different team stint.
-        actor["fp"] = score(actor, scoring)
-        for label, base in (("with", companion), ("without", known_absent)):
-            data = actor.loc[actor.game_id.isin(base), "fp"]
-            fantasy[label] = {"games": len(data), "fp": float(data.mean()) if len(data) else None}
+    fantasy = teammate_box_splits(db, team_id, gids, pid, teammate, scoring)
     def top(groups):
         return [{"Lineup": " · ".join(names.get(player, str(player)) for player in five),
                  "Minutes": round(seconds / 60, 1)}

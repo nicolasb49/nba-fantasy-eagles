@@ -18,6 +18,7 @@ from sklearn.preprocessing import StandardScaler
 from .opportunity import (FRESHNESS, PRESSURE, SEVERITY, SUSTAINABLE, TEMPORARY,
                           WATCH, InjuryHistory, injury_watch, prepare_boxes)
 from .opportunity_backtest import OpportunityModel
+from .injury import status_conflict
 from .rotations import RotationFeatures
 from .model_cache import load_cache, save_cache, refresh_models
 
@@ -399,6 +400,9 @@ def main():
         rotation_features = RotationFeatures(db)
         reports, feed_at = opportunity.live_reports(
             2027, pd.Timestamp(now), injury_pool, snap[2], recent_designations)
+        badges = dict(zip(injury_pool.player_id, injury_pool.injury_status))
+        disputed = {str(pid) for pid, row in reports.items()
+                    if row.source == "ESPN injury feed" and status_conflict(row.status, badges.get(pid))}
         reported_game_check = opportunity.reported_game_check()
     live = samples(games, players, today, live_only=True)
     if live.empty:
@@ -434,6 +438,8 @@ def main():
     contextual = opportunity.adjust_live(pd.concat(outputs), 2027, today, reports, daily)
     if not contextual.empty:
         contextual = rotation_features.corroborate(rotation_features.add(contextual))
+        contextual["confirmed_driver_conflict"] = contextual["confirmed_absence_driver_ids"].map(
+            lambda value: bool(value) and set(value.split(",")) <= disputed)
     out = contextual.merge(pool.drop(columns="player"), on="player_id", how="inner")
     if out.empty:
         parser.error("No live pool players have a usable NBA team and rotation")

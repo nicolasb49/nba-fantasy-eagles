@@ -78,7 +78,7 @@ def league_rosters(db, snapshot_id):
         ORDER BY t.team_name COLLATE NOCASE, t.team_id
     """, db, params=(snapshot_id,))
     rosters = pd.read_sql_query("""
-        SELECT r.team_id, t.team_name, r.player, r.slot, r.positions_json, r.injury_status
+        SELECT r.team_id, t.team_name, r.player_id, r.player, r.slot, r.positions_json, r.injury_status
         FROM fantasy_roster_entries r JOIN fantasy_teams t USING (snapshot_id, team_id)
         WHERE r.snapshot_id=?
         ORDER BY t.team_name COLLATE NOCASE, r.team_id, r.slot, r.player COLLATE NOCASE
@@ -104,6 +104,7 @@ def combine_forecasts(players, forecasts):
                      "opportunity", "opportunity_drivers", "next_game_play_probability",
                      "next_game_minutes_if_playing", "next_game_workload_factor",
                      "availability_evidence", "consecutive_misses", "returning", "report",
+                     "next_game_play_low", "next_game_play_high",
                      "injury_detail", "injury_observed_at", "teammate_minutes_delta",
                      "teammate_involvement_delta", "injury_reported_at", "injury_expected_return",
                      "injury_source_url", "probability_basis", "opportunity_lift_games", "opportunity_confidence",
@@ -142,6 +143,7 @@ def combine_forecasts(players, forecasts):
                    "uncertainty_half_width_14d", "expected_games_7d", "expected_games_14d",
                    "opportunity_adjustment_7d", "opportunity_adjustment_14d",
                    "next_game_play_probability", "next_game_minutes_if_playing",
+                   "next_game_play_low", "next_game_play_high",
                    "next_game_workload_factor", "consecutive_misses",
                    "teammate_minutes_delta", "teammate_involvement_delta", "opportunity_lift_games",
                    "next_game_opportunity_points_delta", "pbp_games", "pbp_minutes",

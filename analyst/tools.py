@@ -1,7 +1,7 @@
 """Read application evidence and delegate hypotheticals to the existing planners."""
 from dataclasses import replace
 from contextlib import closing
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from functools import cached_property
 import json
 from pathlib import Path
@@ -14,9 +14,12 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 from dashboard import LINEUP_SLOTS, current_roster_decision, inputs_stale, player_history
+from forecast.injury_board import filter_injuries, injury_index
+from forecast.rotation_analytics import Archive, SITUATIONS, substitution_counts, summarize
 from forecast.rotations import rotation_profile
 from foundation.http import SourceError, fetch
 from recommendations.decision import decision_lines
+from recommendations.absence import watch_actions
 from streaming.__main__ import load_problem
 from streaming.espn import NBA_TIME, acquisition_budget
 from streaming.optimizer import optimize
@@ -52,7 +55,17 @@ def registry(evidence):
         Tool("get_rotation", "Read box-score-validated NBA lineup intervals, substitutions, closing and garbage-time "
              "minutes, and with/without an optional specific teammate.",
              {"player": string(), "teammate": string()}, ("player",), evidence.rotation),
-        Tool("get_advice", "Read the dashboard's next roster move, protected holds, or emerging watchlist.",
+        Tool("get_team_rotation", "Analyze validated NBA team rotations by ESPN NBA team abbreviation, date range "
+             "(YYYY-MM-DD), game ID or game situation.",
+             {"team": string(), "start": string(), "end": string(), "situation": string(tuple(SITUATIONS)),
+              "game_id": {"type": "integer", "minimum": 1, "maximum": 9_999_999_999}}, ("team",), evidence.team_rotation),
+        Tool("get_injury_report", "Read the current dashboard injury board by ownership scope and evidence status.",
+             {"scope": string(("mine", "league", "available", "all")),
+              "status": string(("all", "confirmed", "uncertain", "conflict", "outdated"))}, (), evidence.injury_report),
+        Tool("get_absence_watch", "List available replacements benefiting from confirmed teammate injuries, including "
+             "their Add, Hold or Watch decision, projected minutes and points, and historical evidence.",
+             {"player": string(), "action": string(("all", "add", "hold", "watch"))}, (), evidence.absence_watch),
+        Tool("get_advice", "Read the next roster move, protected holds or general watchlist.",
              {"view": string(("adds", "holds", "watchlist")), "player": string()}, (), evidence.advice),
         Tool("get_strategy", "Read the existing streaming, matchup, trade, playoff or calibration report.",
              {"report": string(("streaming", "matchup", "trades", "playoffs", "calibration")),
@@ -180,13 +193,15 @@ class Evidence:
                 f"80% model interval {num(row['lower80'])} to {num(row['upper80'])} points. "
                 f"Expected appearances {num(row.get('expected_games'))}.",
             ]
-            if seen(row.get("next_game_play_probability")):
+            evidence = self.injury_board.get(int(row["player_id"]), {}) if seen(row.get("player_id")) else {}
+            questionable = evidence.get("conflict") or evidence.get("outdated")
+            if not questionable and seen(row.get("next_game_play_probability")):
                 lines.append(f"Next-game play estimate {num(row['next_game_play_probability'], '.0%')}; "
                              f"if that game is missed, the horizon projects {num(row.get('if_next_game_missed'))} points.")
             for field, label in (("role_shift", "Role evidence"), ("opportunity", "Opportunity"),
                                  ("opportunity_drivers", "Teammate drivers"), ("availability_evidence", "Availability basis"),
                                  ("probability_basis", "Play estimate evidence")):
-                if seen(row.get(field)):
+                if seen(row.get(field)) and not (field == "probability_basis" and questionable):
                     lines.append(f"{label}: {row[field]}.")
             if seen(row.get("opportunity_confidence")):
                 lines.append(f"Opportunity evidence {row['opportunity_confidence']}. Teammate changes project "
@@ -200,6 +215,8 @@ class Evidence:
             yield Finding(f"{player} · {key}-day forecast", tuple(lines), "Player forecast model", stamp, caveat)
 
     def _injury(self, pid, player, rows):
+        if "injury_reports" in self.data and pid in self.injury_board:
+            return self._injury_finding(self.injury_board[pid])
         injury = self.injuries.get(pid, {})
         pool = self.pool.get(pid, {})
         forecast = rows.get(14, rows.get(7, {}))
@@ -230,6 +247,88 @@ class Evidence:
         url = injury.get("source_url")
         return Finding(f"{player} · injury and availability", tuple(lines), "ESPN injuries and rotation model",
                        stamp, caveat, url if seen(url) else "")
+
+    @cached_property
+    def injury_board(self):
+        return injury_index(self.data, self.now)
+
+    def _injury_finding(self, row):
+        lines = [f"Published report: {row.get('status') or 'unavailable'}. "
+                 f"ESPN Fantasy designation: {row['fantasy_status'] or 'unavailable'} "
+                 f"at {local_time(row['fantasy_observed_at'])}."]
+        if row.get("reported_at"):
+            lines.append(f"Report published {local_time(row['reported_at'])}.")
+        for flag, text in (("confirmed", "ESPN currently lists the player absent."),
+                           ("conflict", "The published report and fantasy designation disagree."),
+                           ("outdated", "The report is outdated or superseded."),
+                           ("old_update", "The report was published more than seven days ago.")):
+            if row[flag]:
+                lines.append(text)
+        if row.get("later"):
+            lines.append(f"A subsequent finalized box score records an appearance on {local_time(row['later_appearance'])}.")
+        if row.get("detail"):
+            lines.append(row["detail"][:600])
+        if row.get("expected_return"):
+            lines.append(f"ESPN's estimated return is {row['expected_return']}.")
+        if row["probability"] is not None:
+            value = f"{row['probability']:.0%}"
+            if row["low"] is not None and row["high"] is not None:
+                value += f" (95% sample interval {row['low']:.0%}–{row['high']:.0%})"
+            lines.append(f"Next game {local_time(row['next_game'])} · availability {value}.")
+            if row["basis"]:
+                lines.append(row["basis"] + ".")
+        else:
+            lines.append("No supported next-game percentage is available.")
+        return Finding(f"{row['player']} · injury and availability", tuple(lines), "ESPN injury and fantasy reports",
+                       row.get("observed_at", ""), "", row.get("source_url", ""))
+
+    def injury_report(self, scope="mine", status="all"):
+        rows = filter_injuries(self.injury_board, scope, status)
+        summary = Finding("Injury report", (f"{len(rows)} matching players. Showing up to five reports.",),
+                          "ESPN injury and fantasy reports")
+        return [summary, *(self._injury_finding(row) for row in rows[:5])]
+
+    def team_rotation(self, team, start=None, end=None, situation="all", game_id=None):
+        try:
+            start = date.fromisoformat(start).isoformat() if start else None
+            end = date.fromisoformat(end).isoformat() if end else None
+        except ValueError:
+            raise ToolError("Use YYYY-MM-DD for the dates.") from None
+        try:
+            with closing(sqlite3.connect(self.db_path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+                db.execute("BEGIN")
+                archive = Archive(db, self.now)
+                team_id = resolve(team, archive.teams, "NBA team abbreviation")
+                dates = [game.day for game in archive.games if team_id in (game.home, game.away)]
+                last = end or (dates[-1] if dates else self.now.date().isoformat())
+                first = start or ((date.fromisoformat(last) - timedelta(days=27)).isoformat() if not game_id
+                                  else dates[0] if dates else last)
+                games = archive.team_games(team_id, first, last)
+                if game_id:
+                    games = [game for game in games if game.id == game_id]
+                stints, swaps, names = archive.read(team_id, games)
+        except (OSError, sqlite3.Error):
+            raise ToolError("The validated rotation archive is unavailable.") from None
+        source = "ESPN play-by-play reconciled with final box scores"
+        title = f"{team.upper()} · {SITUATIONS[situation].lower()}"
+        if not games:
+            return [Finding(title, ("No validated games match this selection.",), source)]
+        lines = [f"{len(games)} validated games · {games[0].day} through {games[-1].day}."]
+        pooled = [stint for item in games for stint in stints[item.id]]
+        _, minutes, _, _, lineups = summarize(pooled, situation)
+        for pid, seconds in minutes.most_common(5):
+            lines.append(f"{names.get(pid, str(pid))}: {seconds / 60:.1f} minutes in the selected situation.")
+        counts = {}
+        for game in games:
+            for pair, amount in substitution_counts(stints[game.id], swaps[game.id], situation).items():
+                counts[pair] = counts.get(pair, 0) + amount
+        for (out, inc), count in sorted(counts.items(), key=lambda pair: -pair[1])[:3]:
+            lines.append(f"{names.get(inc, str(inc))} entered for {names.get(out, str(out))} {count} times.")
+        if lineups:
+            lineup, seconds = lineups.most_common(1)[0]
+            lines.append(f"Most-used lineup ({seconds / 60:.1f} minutes): "
+                         + " · ".join(names.get(pid, str(pid)) for pid in lineup) + ".")
+        return [Finding(title, tuple(lines), source, source_url=f"https://www.espn.com/nba/game/_/gameId/{games[-1].id}")]
 
     def rotation(self, player, teammate=None):
         pid = resolve(player, self.catalog)
@@ -340,6 +439,28 @@ class Evidence:
             lines = tuple(f"{row['player']}: {row['reason']}" for row in rows[:5])
         return [Finding(f"Current {view}", lines or ("No entries in the current report.",),
                         "Add/Drop model", stamp, caveat)]
+
+    def absence_watch(self, player=None, action="all"):
+        pid = resolve(player, self.catalog) if player else None
+        report, caveat = self.report("recommendations")
+        stamp = report.get("generated_at") or report["forecast_at"]
+        decision = current_roster_decision(self.data, self.now)
+        rows = watch_actions(report, decision, self.injury_board, stale=bool(caveat))
+        matching = [row for row in rows if (pid is None or row["player_id"] == pid)
+                    and action in ("all", row["action"].lower())]
+        findings = []
+        for row in matching[:5]:
+            drivers = " · ".join(row["driver_names"])
+            facts = (f"Published teammate absence: {drivers}. "
+                     f"Next-game lift {row['minutes']:+.1f} minutes and {row['points']:+.1f} fantasy points.",
+                     f"Modeled lift in {row['lift_games']} scheduled games over 14 days. "
+                     f"{row['confidence'].capitalize()} evidence · {row['substitutions']} observed substitutions "
+                     f"in {row['substitution_games']} validated games.", row["reason"])
+            source_url = next((driver["source_url"] for driver in row["sources"] if driver.get("source_url")), "")
+            findings.append(Finding(f"{row['action']} · {row['player']}", facts,
+                                    "ESPN injury reports and fantasy opportunity model", stamp, caveat, source_url))
+        return findings or [Finding("Players to Watch", ("No confirmed-absence prospects match the selection.",),
+                                    "Fantasy opportunity model", stamp, caveat)]
 
     def strategy(self, report, nba_team=None):
         if report == "calibration":

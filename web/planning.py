@@ -27,6 +27,8 @@ def add_drop(data, query):
     if not holds.empty:
         holds = holds.sort_values("projected_points_14d", na_position="first")
     blocks = []
+    if "absence_watch" in summary:
+        blocks.append({"kind": "page_link", "slug": "watch", "label": "View injury-driven Add, Hold and Watch decisions"})
     if data["recommendations_stale"]:
         blocks.append(note("The 7- and 14-day player comparisons use older data.", "warning"))
     if constraints.get("acquisition_blocked_by_ir"):

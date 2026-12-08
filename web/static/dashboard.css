@@ -289,3 +289,98 @@ input[type="checkbox"] { accent-color: var(--accent); }
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }
 }
+
+input[type="date"] {
+    color: var(--text);
+    background: #0f1b14;
+    border: 1px solid #384b3e;
+    border-radius: 8px;
+    min-height: 37px;
+    padding: 6px 10px;
+}
+#rotation-filters .field { flex: 1; min-width: min(137px, 100%); }
+#rotation-filters .field:has(select[name="game"]) { flex: 1.4; min-width: min(180px, 100%); }
+.injury-board {
+    display: grid;
+    grid-template-columns: minmax(230px, .7fr) minmax(0, 1.5fr);
+    gap: 17px;
+    align-items: start;
+}
+.injury-list-items { display: grid; max-height: 510px; overflow: auto; gap: 2px; }
+.injury-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 9px;
+    border-radius: 7px;
+    border: 1px solid transparent;
+    font-size: 13px;
+}
+.injury-row:hover, .injury-row[aria-current] { background: #203629; border-color: #3a5545; }
+.injury-row strong, .injury-row small { display: block; }
+.injury-row small { font-size: 11px; color: var(--quiet); margin-top: 1px; }
+.injury-detail h2 { font-size: 24px; }
+.injury-detail h3 { font-size: 15px; }
+.injury-copy { color: #d7e5d9; font-size: 14px; }
+.evidence-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.evidence-tags:empty { display: none; }
+.evidence-grid, .prospect-figures {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0,1fr));
+    gap: 8px;
+    margin: 0;
+}
+.evidence-grid div, .prospect-figures div {
+    border: 1px solid var(--line);
+    background: #111c16;
+    border-radius: 8px;
+    padding: 10px 12px;
+}
+.evidence-grid dt, .prospect-figures dt { color: var(--quiet); font-size: 11px; }
+.evidence-grid dd, .prospect-figures dd {
+    font-size: 17px;
+    font-weight: 720;
+    line-height: 1.2;
+    margin: 5px 0 0;
+    overflow-wrap: anywhere;
+}
+.evidence-grid small { display: block; color: var(--quiet); font-size: 11px; margin-top: 4px; }
+.label.alert { color: #ffc0b6; background: #412925; }
+.label.watch { color: #eec08e; background: #362d21; }
+.label.add { background: #a7ebba; color: #143520; }
+.absence-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 11px; }
+.prospect, .rotation-player {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 14px;
+    background: #18251d;
+    min-width: 0;
+}
+.prospect { display: grid; gap: 10px; align-content: start; }
+.prospect-name { font-size: 18px; font-weight: 745; letter-spacing: -.025em; }
+.prospect-name:hover { color: var(--accent); }
+.prospect small { display: block; color: var(--quiet); font-size: 11px; }
+.prospect-drivers { display: flex; gap: 6px 9px; flex-wrap: wrap; align-items: baseline; font-size: 12px; }
+.prospect-drivers > span { color: var(--quiet); }
+.prospect-figures { grid-template-columns: repeat(3, minmax(0,1fr)); gap: 5px; }
+.prospect-figures div { padding: 8px; }
+.prospect-figures dd { color: var(--accent); font-variant-numeric: tabular-nums; }
+.prospect-evidence { display: flex; gap: 4px 8px; flex-wrap: wrap; font-size: 11px; color: var(--quiet); }
+.prospect-evidence strong { color: #dce9df; }
+.prospect-reason { color: var(--text); font-size: 12px; border-top: 1px solid var(--line); padding-top: 8px; }
+.rotation-players { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(177px,100%),1fr)); gap: 8px; }
+.rotation-player { display: grid; gap: 3px; padding: 9px 10px; }
+.rotation-player:hover, .rotation-player[aria-current] { border-color: #518964; background: #1d3124; }
+.rotation-player strong { font-size: 13px; }
+.rotation-player span { color: var(--quiet); font-size: 11px; }
+.rotation-player b { color: var(--accent); font-size: 16px; }
+.rotation-player small { color: var(--quiet); font-size: 10px; }
+.rotation-player i { font-style: normal; color: var(--faint); }
+@media (max-width: 920px) {
+    .injury-board { grid-template-columns: 1fr; }
+    .injury-list-items { max-height: 230px; }
+}
+@media (max-width: 700px) {
+    .absence-grid { grid-template-columns: 1fr; }
+}

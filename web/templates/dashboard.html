@@ -115,7 +115,7 @@
             {% if summary %}
             <div class="panel-grid daily-grid">
                 <section class="panel">
-                    <div class="pane-heading"><h2>Watchlist</h2><a class="text-link" href="{{ url_for('page', slug='emerging') }}">Emerging players {{ ui.icon('arrow', 16) }}</a></div>
+                    <div class="pane-heading"><h2>Watchlist</h2><a class="text-link" href="{{ url_for('page', slug='watch') }}">Players to Watch {{ ui.icon('arrow', 16) }}</a></div>
                     <div class="watchlist">
                     {% for row in summary.watch %}
                         <a class="watch-row" href="{{ url_for('page', slug='player', id=row.player_id) }}">
@@ -127,7 +127,7 @@
                     </div>
                 </section>
                 <section class="panel">
-                    <div class="pane-heading"><h2>Injuries &amp; rotation</h2><a class="text-link" href="{{ url_for('page', slug='emerging') }}">Injury reports {{ ui.icon('arrow', 16) }}</a></div>
+                    <div class="pane-heading"><h2>Injuries &amp; rotation</h2><a class="text-link" href="{{ url_for('page', slug='injuries') }}">Injury report {{ ui.icon('arrow', 16) }}</a></div>
                     <ul class="signal-list">
                     {% for injury in summary.injuries %}<li><span class="label warning">Injury</span>{{ injury }}</li>{% endfor %}
                     {% set latest_signals = summary.alerts|selectattr('kind', 'in', ('emerging', 'rotation'))|list %}

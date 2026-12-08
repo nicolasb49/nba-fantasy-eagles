@@ -1,0 +1,27 @@
+{% if block.rows %}
+<div class="absence-grid">
+{% for candidate in block.rows %}
+    <article class="prospect"{% if candidate.deadline %} data-action-deadline="{{ candidate.deadline }}"{% endif %}>
+        <div class="pane-heading">
+            <div><a class="prospect-name" href="{{ candidate.url }}">{{ candidate.player }}</a><small>{{ candidate.availability|replace('FREEAGENT','Free agent')|replace('WAIVERS','Waivers') }}</small></div>
+            <span class="label {{ 'alert' if candidate.action == 'Hold' else 'watch' if candidate.action == 'Watch' else 'add' }}" data-action-label>{{ candidate.action }}</span>
+        </div>
+        <div class="prospect-drivers">
+            <span>Absence</span>
+            {% for driver in candidate.drivers %}
+                <a class="text-link" href="{{ driver.url }}">{{ driver.name }}{% if driver.status %} · {{ driver.status }}{% endif %}{% if driver.conflict %} · Conflict{% elif driver.outdated %} · Outdated{% endif %}</a>
+            {% endfor %}
+        </div>
+        <dl class="prospect-figures">
+            <div><dt>Next-game minutes</dt><dd>{{ '%+.1f'|format(candidate.minutes) }}</dd></div>
+            <div><dt>Next-game FPTS</dt><dd>{{ '%+.1f'|format(candidate.points) }}</dd></div>
+            <div><dt>Lift games / 14d</dt><dd>{{ candidate.lift_games }}</dd></div>
+        </dl>
+        <div class="prospect-evidence"><strong>{{ candidate.confidence|capitalize }} evidence</strong>
+        <span>{{ candidate.substitutions }} direct substitutions in {{ candidate.substitution_games }} validated games</span></div>
+        {% if candidate.benchmark_drop %}<p class="note">14-day player comparison vs {{ candidate.benchmark_drop }} · {{ '%+.1f'|format(candidate.benchmark_gain_14d) }} pts</p>{% endif %}
+        <p class="prospect-reason" data-action-reason>{{ candidate.reason }}{% if candidate.deadline %} {{ candidate.scoring_day }} NBA scoring day · deadline {{ local_time(candidate.deadline) }}.{% endif %}</p>
+    </article>
+{% endfor %}
+</div>
+{% else %}<p class="note">No players match the selected roster action.</p>{% endif %}

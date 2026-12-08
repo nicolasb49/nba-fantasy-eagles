@@ -46,6 +46,21 @@ for (const search of document.querySelectorAll('[data-choice-search]')) {
     });
 }
 
+for (const list of document.querySelectorAll('[data-injury-list]')) {
+    const filter = list.querySelector('[data-injury-search]');
+    const count = list.querySelector('[data-injury-count]');
+    const rows = [...list.querySelectorAll('.injury-row')];
+    filter.addEventListener('input', () => {
+        const term = filter.value.trim().toLowerCase();
+        let visible = 0;
+        for (const row of rows) {
+            row.hidden = !row.textContent.toLowerCase().includes(term);
+            visible += Number(!row.hidden);
+        }
+        count.textContent = visible;
+    });
+}
+
 for (const component of document.querySelectorAll('[data-table]')) {
     const body = component.querySelector('tbody');
     const rows = [...body.rows].map(row => ({row, search: row.textContent.toLowerCase()}));
@@ -157,6 +172,14 @@ function checkDeadline() {
     if (decision && Date.parse(decision.dataset.deadline) <= Date.now()) {
         decision.querySelector('[data-current-move]').hidden = true;
         decision.querySelector('[data-expired-move]').hidden = false;
+    }
+    for (const card of document.querySelectorAll('[data-action-deadline]')) {
+        if (Date.parse(card.dataset.actionDeadline) > Date.now()) continue;
+        const action = card.querySelector('[data-action-label]');
+        action.textContent = 'Hold';
+        action.classList.replace('add', 'alert');
+        card.querySelector('[data-action-reason]').textContent = 'The action deadline passed. Refresh to verify the next move.';
+        delete card.dataset.actionDeadline;
     }
 }
 

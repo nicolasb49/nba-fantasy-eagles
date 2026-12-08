@@ -17,7 +17,7 @@ from analyst.provider import ProviderError
 from dashboard import current_roster_decision
 from recommendations.decision import decision_lines
 from streaming.espn import NBA_TIME
-from web import planning, players
+from web import injuries, planning, players, rotations
 from web.data import ROOT, load_data
 from web.evaluation import backtest, overview, read_status
 from web.services import Conversations, Refreshes, analyst_settings, ask
@@ -27,17 +27,18 @@ from web.ui import BERLIN, local_time, note, source
 NAVIGATION = (
     ("Workspace", (("daily", "Daily summary", "home"), ("roster", "Roster overview", "roster"),
                    ("analyst", "Fantasy Analyst", "chat"))),
-    ("Planning", (("add-drop", "Add / Drop", "swap"), ("streaming", "Streaming", "calendar"),
+    ("Planning", (("add-drop", "Add / Drop", "swap"), ("watch", "Players to Watch", "rise"), ("streaming", "Streaming", "calendar"),
                   ("matchup", "Matchup", "score"), ("trades", "Trades", "trade"),
                   ("season", "Season strategy", "trophy"))),
-    ("Research", (("league", "League teams", "team"), ("player", "Player analysis", "player"),
+    ("Research", (("rotations", "Rotation analytics", "chart"), ("injuries", "Injury report", "injury"),
+                 ("league", "League teams", "team"), ("player", "Player analysis", "player"),
                  ("emerging", "Emerging players", "rise"), ("backtest", "Backtest & trends", "chart"))),
 )
 TITLES = {key: title for _, pages in NAVIGATION for key, title, _ in pages}
 VIEWS = {"roster": players.roster, "add-drop": planning.add_drop, "matchup": planning.matchup,
          "trades": trades, "season": planning.season, "league": players.league,
          "emerging": players.emerging, "backtest": backtest}
-DECISION_PAGES = {"daily", "add-drop", "streaming", "matchup", "season", "analyst"}
+DECISION_PAGES = {"daily", "add-drop", "watch", "streaming", "matchup", "season", "analyst"}
 
 
 def _matchup_card(data, decision):
@@ -147,6 +148,12 @@ def create_app(folder=None, *, secret_key=None):
                 blocks = planning.streaming(data, request.args, decision)
             elif slug == "player":
                 blocks = players.player(data, request.args, folder / "fantasy.sqlite")
+            elif slug == "rotations":
+                blocks = rotations.rotations(data, request.args, folder / "fantasy.sqlite", now)
+            elif slug == "injuries":
+                blocks = injuries.injuries(data, request.args, now)
+            elif slug == "watch":
+                blocks = injuries.prospects(data, request.args, now, decision)
             elif slug == "analyst":
                 chat = chat_view()
             else:

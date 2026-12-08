@@ -9,6 +9,7 @@ import sqlite3
 import pandas as pd
 
 from dashboard import combine_forecasts, forecast_version, inputs_stale, league_rosters, report_version
+from forecast.injury_board import read_injury_archive
 from streaming.espn import NBA_TIME
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,6 +62,7 @@ def _load_data(folder, fingerprints, minute):
             """, (SEASON,)).fetchone()
         schedule_fetched = db.execute("SELECT fetched_at FROM schedule_sync WHERE season=?",
                                       (SEASON,)).fetchone()
+        injuries = read_injury_archive(db, snapshot["season"], datetime.now(NBA_TIME))
     errors = []
     now = datetime.now(NBA_TIME)
     sources = tuple(stamp[0] if stamp else None for stamp in (latest_injury, schedule_fetched))
@@ -116,6 +118,7 @@ def _load_data(folder, fingerprints, minute):
         "fantasy_rosters": fantasy_rosters,
         "forecasts": forecasts,
         "injury_watch": watch,
+        "injury_reports": injuries,
         "evaluation": evaluation,
         "recommendations": recommendations,
         "recommendations_stale": recommendation_stale,

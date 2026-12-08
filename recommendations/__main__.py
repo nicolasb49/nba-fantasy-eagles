@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 from foundation.league import healthy_on_ir, primary_position_caps
 from season_strategy.io import valuations_for_snapshot
+from .absence import rank_absence_watch
 
 POSITION_NAMES = {0: "PG", 1: "SG", 2: "SF", 3: "PF", 4: "C", 5: "G", 6: "F"}
 HORIZONS = (7, 14)
@@ -181,6 +182,8 @@ def build_recommendations(roster, available, settings, backtest, snapshot, as_of
     ir_blocked = any(healthy_on_ir(p.get("slot"), p.get("injury_status")) for p in roster)
 
     def replacement(candidate, dropped):
+        if _flag(candidate["forecasts"].get(14, {}), "confirmed_driver_conflict"):
+            return None
         add_position, drop_position = (p.get("primary_position") for p in (candidate, dropped))
         if caps and (None in counts or add_position is None):
             return None
@@ -255,6 +258,8 @@ def build_recommendations(roster, available, settings, backtest, snapshot, as_of
                 note += " This is schedule-driven and is not a long-term upgrade."
         elif _is_injured(candidate):
             note = "Wait for the injury designation/report to clear before considering an add."
+        elif _flag(row, "confirmed_driver_conflict"):
+            note = "Verify the conflicting teammate injury designations before using an acquisition."
         else:
             note = "No clean same-position replacement with a positive projected gain yet."
         context = _opportunity_note(row)
@@ -376,6 +381,7 @@ def build_recommendations(roster, available, settings, backtest, snapshot, as_of
                       if add else []),
             "holds": holds,
             "watchlist": watchlist,
+            "absence_watch": rank_absence_watch(available, pairs_by_candidate, _is_injured, ir_blocked),
         },
         "league_constraints": constraints,
         "valuation_method": ("Undervalued means a positive model-projected replacement gain versus "

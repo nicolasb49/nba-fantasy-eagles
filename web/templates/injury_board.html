@@ -1,0 +1,45 @@
+<div class="injury-board">
+    <section class="panel injury-list" data-injury-list>
+        <div class="pane-heading"><h2>Player reports</h2><span class="label" data-injury-count>{{ block.rows|length }}</span></div>
+        <label class="sr-only" for="injury-search">Search injury reports</label>
+        <input id="injury-search" type="search" placeholder="Find a player or status" data-injury-search>
+        <div class="injury-list-items">
+        {% for row in block.rows %}
+            <a class="injury-row" href="{{ row.url }}"{% if row.player_id == block.report.player_id %} aria-current="true"{% endif %}>
+                <span><strong>{{ row.player }}</strong><small>{{ row.owner or ('My roster' if row.scope == 'mine' else row.scope|capitalize) }}</small></span>
+                <span class="label {{ 'warning' if row.conflict or row.outdated else '' }}">{{ 'Conflict' if row.conflict else row.status or row.fantasy_status }}</span>
+            </a>
+        {% endfor %}
+        </div>
+    </section>
+    {% set report = block.report %}
+    <section class="panel injury-detail" id="injury-detail">
+        <div class="pane-heading"><h2>{{ report.player }}</h2><a class="text-link" href="{{ url_for('page', slug='player', id=report.player_id) }}">Player analysis {{ icon('arrow', 16) }}</a></div>
+        <div class="evidence-tags">
+            {% if report.confirmed %}<span class="label alert">Listed absent</span>{% endif %}
+            {% if report.conflict %}<span class="label alert">Sources disagree</span>{% endif %}
+            {% if report.outdated %}<span class="label warning">Outdated or superseded</span>{% endif %}
+            {% if report.old_update %}<span class="label warning">Update older than 7 days</span>{% endif %}
+            {% if report.uncertain and not report.outdated %}<span class="label warning">Availability uncertain</span>{% endif %}
+        </div>
+        <dl class="evidence-grid">
+            <div><dt>Published ESPN report</dt><dd>{{ report.status or 'No archived report' }}</dd>{% if report.reported_at %}<small>Published {{ local_time(report.reported_at) }}</small>{% endif %}</div>
+            <div><dt>ESPN Fantasy designation</dt><dd>{{ report.fantasy_status or 'Unavailable' }}</dd><small>League sync {{ local_time(report.fantasy_observed_at) }}</small></div>
+            <div><dt>Next-game availability</dt>
+                {% if report.probability is not none %}
+                <dd>{{ '%.0f%%'|format(report.probability * 100) }}</dd>
+                {% if report.low is not none and report.high is not none %}<small>95% sample interval {{ '%.0f'|format(report.low * 100) }}–{{ '%.0f%%'|format(report.high * 100) }}</small>{% endif %}
+                {% else %}<dd>{{ 'Listed absent' if report.confirmed and not report.conflict else 'No supported estimate' }}</dd>{% endif %}
+                {% if report.next_game %}<small>Scheduled {{ local_time(report.next_game) }}</small>{% endif %}
+            </div>
+            <div><dt>ESPN estimated return</dt><dd>{{ report.expected_return or 'No date published' }}</dd>{% if report.expected_return %}<small>Source estimate · timing can change</small>{% endif %}</div>
+        </dl>
+        {% if report.conflict %}<p class="note note-warning">The current published report and fantasy designation disagree. Verify status before a roster move.</p>{% endif %}
+        {% if report.later %}<p class="note note-info">A final box score records an appearance after this report on {{ local_time(report.later_appearance) }}.</p>{% endif %}
+        {% if report.injury_type %}<h3>{{ report.injury_type }}{% if report.body_side %} · {{ report.body_side }}{% endif %}</h3>{% endif %}
+        {% if report.detail %}<p class="injury-copy">{{ report.detail }}</p>{% elif report.headline %}<p class="injury-copy">{{ report.headline }}</p>{% else %}<p class="note">No injury explanation was published in the available report.</p>{% endif %}
+        {% if report.basis %}<p class="note">{{ report.basis }}</p>{% endif %}
+        {% if report.observed_at %}<p class="note">Source observed {{ local_time(report.observed_at) }}</p>{% endif %}
+        {{ part(source("Open ESPN injury source", report.source_url)) }}
+    </section>
+</div>

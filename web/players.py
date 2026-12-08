@@ -9,6 +9,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 
 from dashboard import player_history
+from forecast.injury_board import injury_index
 from forecast.rotations import NBA, rotation_profile
 from foundation.public import INJURY_URL
 
@@ -177,13 +178,19 @@ def player(data, query, db_path):
         info.append(note(f"Role {role if pd.notna(role) else '—'} · Production {production if pd.notna(production) else '—'}. "
                          "Signals compare the latest five team opportunities with the preceding ten."))
     availability = []
-    if pd.notna(prob := selected.get("next_game_play_probability")):
+    injury = injury_index(data, datetime.now(NBA)).get(player_id)
+    if injury and (injury["outdated"] or injury["conflict"]):
+        availability.append(note("Review the injury report before relying on an availability estimate.", "warning"))
+    elif pd.notna(prob := selected.get("next_game_play_probability")):
         basis = selected.get("probability_basis")
         availability.extend([metrics(card("Next-game play estimate", f"{prob:.0%}",
                                           basis if pd.notna(basis) else selected.get("availability_evidence")),
                                      card("Minutes if playing", number(selected.get("next_game_minutes_if_playing"))),
                                      card("Consecutive games missed", number(selected.get("consecutive_misses"), 0))),
                              note("Early return from an extended absence." if str(selected.get("returning")).lower() == "true" else "")])
+        low, high = selected.get("next_game_play_low"), selected.get("next_game_play_high")
+        if pd.notna(low) and pd.notna(high):
+            availability.append(note(f"95% sample interval {low:.0%}–{high:.0%}."))
     if pd.notna(detail := selected.get("injury_detail")):
         availability.append(note(f"{detail} ({selected.get('injury_observed_at')})"))
     if pd.notna(report := selected.get("report")):
